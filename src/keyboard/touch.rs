@@ -196,7 +196,7 @@ impl Keyboard {
         let core_x = ((x - (raw_key.x + 0.5 * raw_key.width)) / (0.5 * raw_key.width)).abs();
         let core_y = ((y - (raw_key.y + 0.5 * raw_key.height)) / (0.5 * raw_key.height)).abs();
         let in_inner_core = core_x.max(core_y) <= INNER_CORE_LOCK;
-        if in_inner_core && profile.is_none() {
+        if profile.is_none() && (prior_fn.is_none() || in_inner_core) {
             return Some(raw_idx);
         }
 

@@ -205,3 +205,40 @@ fn tap_decoding_latency_is_well_under_100_microseconds() {
     #[cfg(debug_assertions)]
     assert!(per_tap_us < 2000.0, "per_tap_us={per_tap_us:.2}");
 }
+
+#[test]
+fn uncalibrated_literal_border_tap_never_warps_to_narrower_neighbor() {
+    let mut kb = Keyboard::default();
+    kb.set_locale("ja");
+    // Restricted/password/locked context -> profile.is_none(), and prior_fn is None.
+    kb.set_touch_context("default", "ja", true);
+    let keys = kb.keys(920., 340.);
+
+    // Every border tap strictly inside a trainable key's bounding rect must resolve
+    // to that exact raw key (never warp from a wider row-2 key like j/k to a narrower row-1 key like i/o).
+    for (expected_idx, k) in keys.iter().enumerate() {
+        if k.label.chars().count() != 1 {
+            continue;
+        }
+        let samples = [
+            (k.x + k.width * 0.50, k.y + 1.0),
+            (k.x + k.width * 0.50, k.y + k.height - 1.0),
+            (k.x + 1.0, k.y + k.height * 0.50),
+            (k.x + k.width - 1.0, k.y + k.height * 0.50),
+            (k.x + 1.0, k.y + 1.0),
+            (k.x + k.width - 1.0, k.y + 1.0),
+            (k.x + 1.0, k.y + k.height - 1.0),
+            (k.x + k.width - 1.0, k.y + k.height - 1.0),
+        ];
+        for (x, y) in samples {
+            let resolved = kb.resolve_tap(&keys, 920., 340., x, y, None);
+            assert_eq!(
+                resolved,
+                Some(expected_idx),
+                "literal tap at ({x:.1}, {y:.1}) inside {:?} warped to {:?}",
+                k.label,
+                resolved.map(|i| &keys[i].label)
+            );
+        }
+    }
+}
