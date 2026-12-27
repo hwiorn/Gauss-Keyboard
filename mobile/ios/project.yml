@@ -1,0 +1,55 @@
+name: GaussKeyboard
+options:
+  bundleIdPrefix: com.gausskeyboard
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    TARGETED_DEVICE_FAMILY: "1,2"
+
+targets:
+  GaussApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: GaussApp
+        excludes:
+          - Info.plist
+    info:
+      path: GaussApp/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.gausskeyboard.app
+        INFOPLIST_FILE: GaussApp/Info.plist
+    dependencies:
+      - target: GaussKeyboardExtension
+        embed: true
+
+  GaussKeyboardExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: GaussKeyboardExtension
+        excludes:
+          - Info.plist
+    info:
+      path: GaussKeyboardExtension/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.gausskeyboard.app.keyboard
+        INFOPLIST_FILE: GaussKeyboardExtension/Info.plist
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/GaussMobileFFI.xcframework/ios-arm64/Headers"
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/GaussMobileFFI.xcframework/ios-arm64"
+        OTHER_LDFLAGS: "$(inherited) -lgauss_mobile_ffi"
+    dependencies:
+      - framework: GaussMobileFFI.xcframework
+        embed: false
+        link: true
