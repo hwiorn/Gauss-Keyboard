@@ -8,20 +8,29 @@ private struct MobileEvent: Decodable {
     let suggestions: [String]
 }
 
-/// Thin UIKit host for the pure-Rust Gauss mobile keyboard core.
+/// Thin UIKit host for the pure-Rust Gauss mobile keyboard core (iPhone & iPadOS).
 /// Operates fully offline with RequestsOpenAccess = false.
 final class KeyboardViewController: UIInputViewController {
     private var engine: OpaquePointer?
     private let nextKeyboardButton = UIButton(type: .system)
     private let localeButton = UIButton(type: .system)
+    private let codingRowStack = UIStackView()
+    private var heightConstraint: NSLayoutConstraint?
     private var currentLocale = "ko"
     private var activePreeditLength = 0
+    private var ctrlActive = false
+    private var altActive = false
+
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         engine = gauss_mobile_new()
         _ = currentLocale.withCString { gauss_mobile_set_locale(engine, $0) }
         setupControls()
+        updateLayoutForCurrentTraits(targetWidth: view.bounds.width)
     }
 
     deinit {
@@ -33,6 +42,22 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillLayoutSubviews()
         // App Store Guideline 4.4.1: Globe / Next Keyboard button must be gated on needsInputModeSwitchKey.
         nextKeyboardButton.isHidden = !needsInputModeSwitchKey
+        updateLayoutForCurrentTraits(targetWidth: view.bounds.width)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateLayoutForCurrentTraits(targetWidth: view.bounds.width)
+    }
+
+    override func viewWillTransition(
+        to size: CGSize,
+        with coordinator: UIViewControllerTransitionCoordinator
+    ) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.updateLayoutForCurrentTraits(targetWidth: size.width)
+        })
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -41,6 +66,30 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func setupControls() {
+        // Gauss top coding function-key row (shown on iPad wide layouts, hidden on compact iPhone).
+        codingRowStack.axis = .horizontal
+        codingRowStack.distribution = .fillEqually
+        codingRowStack.spacing = 6
+        codingRowStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let codingKeys: [(String, Selector)] = [
+            ("Esc", #selector(handleEscKey)),
+            ("Tab", #selector(handleTabKey)),
+            ("Ctrl", #selector(toggleCtrlModifier)),
+            ("Alt", #selector(toggleAltModifier)),
+            ("←", #selector(moveCursorLeft)),
+            ("↓", #selector(handleDownArrow)),
+            ("↑", #selector(handleUpArrow)),
+            ("→", #selector(moveCursorRight)),
+        ]
+        for (title, action) in codingKeys {
+            let button = UIButton(type: .system)
+            button.setTitle(title, for: .normal)
+            button.layer.cornerRadius = 6
+            button.addTarget(self, action: action, for: .touchUpInside)
+            codingRowStack.addArrangedSubview(button)
+        }
+
         nextKeyboardButton.setTitle("🌐", for: .normal)
         nextKeyboardButton.translatesAutoresizingMaskIntoConstraints = false
         nextKeyboardButton.addTarget(
@@ -53,14 +102,70 @@ final class KeyboardViewController: UIInputViewController {
         localeButton.translatesAutoresizingMaskIntoConstraints = false
         localeButton.addTarget(self, action: #selector(toggleLocale), for: .touchUpInside)
 
+        view.addSubview(codingRowStack)
         view.addSubview(nextKeyboardButton)
         view.addSubview(localeButton)
+
+        let height = view.heightAnchor.constraint(equalToConstant: isPad ? 340 : 260)
+        height.priority = .defaultHigh
+        heightConstraint = height
+
         NSLayoutConstraint.activate([
+            height,
+            codingRowStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
+            codingRowStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            codingRowStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            codingRowStack.heightAnchor.constraint(equalToConstant: 36),
             nextKeyboardButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             nextKeyboardButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
             localeButton.leadingAnchor.constraint(equalTo: nextKeyboardButton.trailingAnchor, constant: 12),
             localeButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
         ])
+    }
+
+    private func updateLayoutForCurrentTraits(targetWidth: CGFloat) {
+        let widePad = isPad && (traitCollection.horizontalSizeClass == .regular || targetWidth >= 700)
+        codingRowStack.isHidden = !widePad
+        heightConstraint?.constant = widePad ? 340 : (isPad ? 300 : 260)
+    }
+
+    @objc private func handleEscKey() {
+        flushCommit()
+        ctrlActive = false
+        altActive = false
+    }
+
+    @objc private func handleTabKey() {
+        flushCommit()
+        textDocumentProxy.insertText("\t")
+    }
+
+    @objc private func toggleCtrlModifier() {
+        ctrlActive.toggle()
+    }
+
+    @objc private func toggleAltModifier() {
+        altActive.toggle()
+    }
+
+    @objc private func moveCursorLeft() {
+        flushCommit()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: -1)
+    }
+
+    @objc private func moveCursorRight() {
+        flushCommit()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: 1)
+    }
+
+    @objc private func handleUpArrow() {
+        flushCommit()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: -1)
+    }
+
+    @objc private func handleDownArrow() {
+        flushCommit()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: 1)
     }
 
     private func syncFieldPolicy() {

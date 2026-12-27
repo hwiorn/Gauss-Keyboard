@@ -126,3 +126,142 @@ fn japanese_mozc_conversion_over_ffi() {
         gauss_mobile_free(eng);
     }
 }
+
+unsafe extern "system" fn mock_new_string_utf(
+    _env: *mut jni::JNIEnv,
+    bytes: *const c_char,
+) -> jni::JString {
+    if bytes.is_null() {
+        return ptr::null_mut();
+    }
+    let s = CStr::from_ptr(bytes).to_owned();
+    Box::into_raw(Box::new(s)).cast()
+}
+
+unsafe extern "system" fn mock_get_string_utf_chars(
+    _env: *mut jni::JNIEnv,
+    jstr: jni::JString,
+    _is_copy: *mut jni::JBoolean,
+) -> *const c_char {
+    if jstr.is_null() {
+        return ptr::null();
+    }
+    let s = &*(jstr as *const CString);
+    s.as_ptr()
+}
+
+unsafe extern "system" fn mock_release_string_utf_chars(
+    _env: *mut jni::JNIEnv,
+    _jstr: jni::JString,
+    _utf: *const c_char,
+) {
+}
+
+unsafe fn take_jstring_json(jstr: jni::JString) -> Value {
+    assert!(!jstr.is_null());
+    let boxed = Box::from_raw(jstr as *mut CString);
+    let text = boxed.to_str().unwrap();
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn android_jni_bridge_exports_and_modified_utf8_work_end_to_end() {
+    // Verify Modified UTF-8 encodes supplementary emoji as 6-byte surrogate pair + NUL
+    let mutf8 = jni::to_modified_utf8("한😀");
+    assert_eq!(mutf8.last(), Some(&0));
+    assert_eq!(mutf8.len(), 3 + 6 + 1);
+
+    let vtable = jni::JNINativeInterface {
+        _reserved: [ptr::null(); 167],
+        new_string_utf: Some(mock_new_string_utf),
+        get_string_utf_length: None,
+        get_string_utf_chars: Some(mock_get_string_utf_chars),
+        release_string_utf_chars: Some(mock_release_string_utf_chars),
+    };
+    let mut env: jni::JNIEnv = &vtable;
+    let env_ptr: *mut jni::JNIEnv = &mut env;
+
+    unsafe {
+        // Null/zero handle safety
+        assert_eq!(
+            jni::Java_com_gausskeyboard_GaussNative_setLocale(
+                env_ptr,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut()
+            ),
+            jni::JNI_FALSE
+        );
+        jni::Java_com_gausskeyboard_GaussNative_destroy(env_ptr, ptr::null_mut(), 0);
+
+        // Full lifecycle: create -> setLocale("ko") -> key("gksrmf") -> commit -> backspace -> reset -> destroy
+        let handle = jni::Java_com_gausskeyboard_GaussNative_create(env_ptr, ptr::null_mut());
+        assert_ne!(handle, 0);
+
+        let ko = Box::into_raw(Box::new(CString::new("ko").unwrap()));
+        assert_eq!(
+            jni::Java_com_gausskeyboard_GaussNative_setLocale(
+                env_ptr,
+                ptr::null_mut(),
+                handle,
+                ko.cast()
+            ),
+            jni::JNI_TRUE
+        );
+        drop(Box::from_raw(ko));
+
+        let text_cat = Box::into_raw(Box::new(CString::new("text").unwrap()));
+        jni::Java_com_gausskeyboard_GaussNative_setCategory(
+            env_ptr,
+            ptr::null_mut(),
+            handle,
+            text_cat.cast(),
+        );
+        drop(Box::from_raw(text_cat));
+
+        jni::Java_com_gausskeyboard_GaussNative_setSensitive(
+            env_ptr,
+            ptr::null_mut(),
+            handle,
+            jni::JNI_FALSE,
+        );
+
+        let keys = Box::into_raw(Box::new(CString::new("gksrmf").unwrap()));
+        let ev = take_jstring_json(jni::Java_com_gausskeyboard_GaussNative_key(
+            env_ptr,
+            ptr::null_mut(),
+            handle,
+            keys.cast(),
+        ));
+        drop(Box::from_raw(keys));
+        assert_eq!(ev["preedit"], "한글");
+
+        let committed = take_jstring_json(jni::Java_com_gausskeyboard_GaussNative_commit(
+            env_ptr,
+            ptr::null_mut(),
+            handle,
+        ));
+        assert_eq!(committed["commit"], "한글");
+
+        let bs = take_jstring_json(jni::Java_com_gausskeyboard_GaussNative_backspace(
+            env_ptr,
+            ptr::null_mut(),
+            handle,
+        ));
+        assert_eq!(bs["backspace"], true);
+
+        let tap_ev = take_jstring_json(jni::Java_com_gausskeyboard_GaussNative_tap(
+            env_ptr,
+            ptr::null_mut(),
+            handle,
+            100.0,
+            100.0,
+            400.0,
+            200.0,
+        ));
+        assert!(tap_ev.is_object());
+
+        jni::Java_com_gausskeyboard_GaussNative_reset(env_ptr, ptr::null_mut(), handle);
+        jni::Java_com_gausskeyboard_GaussNative_destroy(env_ptr, ptr::null_mut(), handle);
+    }
+}

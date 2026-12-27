@@ -401,6 +401,7 @@ impl Desktop {
             return Ok(false);
         }
         self.generation = b.generation();
+        self.voice.clear_raw_revert();
         self.tools.close(self.session.locked());
         if self.session.locked() {
             self.voice.clear();
@@ -656,7 +657,7 @@ impl Render for Desktop {
                     .voice
                     .register_label(self.session.profile().voice_config, false);
                 bar = bar.child(
-                    keycap(1102, reg_label.to_owned(), false, dark, accent)
+                    keycap(1104, reg_label.to_owned(), false, dark, accent)
                         .debug_selector(|| "voice-register-pill".into())
                         .h_full()
                         .px(padding)
@@ -675,22 +676,13 @@ impl Render for Desktop {
                 );
                 if self.voice.has_raw_revert() {
                     bar = bar.child(
-                        keycap(1103, "원문복원".into(), false, dark, accent)
+                        keycap(1105, "원문복원".into(), false, dark, accent)
                             .debug_selector(|| "voice-revert-pill".into())
                             .h_full()
                             .px(padding)
                             .min_w(px(48.))
                             .on_click(cx.listener(|s, _, _, cx| {
-                                if let Some((raw, fb)) =
-                                    s.voice.revert_to_raw(s.session.restricted())
-                                {
-                                    if let Some(b) = s.backend.as_mut() {
-                                        let _ = b.commit(&raw);
-                                    } else {
-                                        s.sample = raw;
-                                    }
-                                    s.status = fb.to_owned();
-                                }
+                                s.revert_voice_to_raw();
                                 cx.notify();
                             })),
                     );

@@ -8,7 +8,7 @@ pub(super) struct Dictation {
     deferred: Option<(Target, Instant)>,
     style_override: Option<VoiceStyleConfig>,
     in_flight_style: Option<VoiceStyleConfig>,
-    last_raw_transcript: Option<String>,
+    last_commit: Option<(String, String)>,
 }
 
 #[derive(PartialEq, Debug)]
@@ -41,6 +41,11 @@ fn matches_target(before: u64, now: u64, active: bool, restricted: bool) -> bool
 fn show_interim(before: u64, now: u64, active: bool, allowed: bool) -> bool {
     matches_target(before, now, active, !allowed)
 }
+pub(super) enum RevertOp<'a> {
+    Replace(&'a str, &'a str),
+    Delete(&'a str),
+    Commit(&'a str),
+}
 impl Dictation {
     fn deliver(&mut self, target: Target, text: String, send: impl FnOnce(&str) -> bool) -> bool {
         if self.capture != Some(target) || target.sensitive {
@@ -69,7 +74,10 @@ impl Dictation {
         self.deferred = None;
         self.style_override = None;
         self.in_flight_style = None;
-        self.last_raw_transcript = None;
+        self.last_commit = None;
+    }
+    pub(super) fn clear_raw_revert(&mut self) {
+        self.last_commit = None;
     }
     pub(super) fn effective_style(
         &self,
@@ -88,7 +96,7 @@ impl Dictation {
         self.effective_style(base, sensitive).register.label()
     }
     pub(super) fn has_raw_revert(&self) -> bool {
-        self.last_raw_transcript.is_some()
+        self.last_commit.is_some()
     }
     pub(super) fn cycle_register(
         &mut self,
@@ -118,17 +126,32 @@ impl Dictation {
         self.style_override = Some(next);
         next.feedback(has_llm_grant)
     }
-    pub(super) fn record_raw_transcript(&mut self, raw: String, sensitive: bool) {
-        self.last_raw_transcript = (!sensitive && !raw.is_empty()).then_some(raw);
+    pub(super) fn record_voice_commit(&mut self, styled: String, raw: String, sensitive: bool) {
+        self.last_commit = (!sensitive && !raw.is_empty()).then_some((styled, raw));
     }
-    pub(super) fn revert_to_raw(&mut self, sensitive: bool) -> Option<(String, &'static str)> {
+    pub(super) fn revert_to_raw_in_place(
+        &mut self,
+        sensitive: bool,
+        mut apply: impl FnMut(RevertOp<'_>) -> Result<(), String>,
+    ) -> Option<&'static str> {
         if sensitive {
-            self.last_raw_transcript = None;
+            self.last_commit = None;
             return None;
         }
-        self.last_raw_transcript
-            .take()
-            .map(|raw| (raw, "원문으로 복원됨"))
+        let (styled, raw) = self.last_commit.take()?;
+        if !styled.is_empty() && apply(RevertOp::Replace(&styled, &raw)).is_ok() {
+            return Some("원문으로 교체됨");
+        }
+        if !styled.is_empty()
+            && apply(RevertOp::Delete(&styled)).is_ok()
+            && apply(RevertOp::Commit(&raw)).is_ok()
+        {
+            return Some("원문으로 교체됨");
+        }
+        if apply(RevertOp::Commit(&raw)).is_ok() {
+            return Some("원문 추가 입력됨 (제자리 교체 미지원)");
+        }
+        Some("원문 복원 실패")
     }
     pub(super) fn snapshot_on_stop(&mut self, base: VoiceStyleConfig, sensitive: bool) {
         self.in_flight_style = Some(self.effective_style(base, sensitive));
@@ -266,6 +289,36 @@ impl Desktop {
         self.status = "Speech restored".into();
         Ok(())
     }
+    pub(super) fn revert_voice_to_raw(&mut self) {
+        let sensitive = self.session.restricted();
+        let feedback = if let Some(b) = self.backend.as_mut() {
+            self.voice.revert_to_raw_in_place(sensitive, |op| match op {
+                RevertOp::Replace(expected, raw) => b.replace_before(expected, raw),
+                RevertOp::Delete(expected) => b.delete_before(expected),
+                RevertOp::Commit(raw) => b.commit(raw),
+            })
+        } else {
+            let sample = &mut self.sample;
+            self.voice.revert_to_raw_in_place(sensitive, |op| match op {
+                RevertOp::Replace(expected, raw) => {
+                    if let Some(prefix) = sample.strip_suffix(expected) {
+                        *sample = format!("{prefix}{raw}");
+                        Ok(())
+                    } else {
+                        Err("No matching suffix".into())
+                    }
+                }
+                RevertOp::Delete(_) => Err("No backend".into()),
+                RevertOp::Commit(raw) => {
+                    sample.push_str(raw);
+                    Ok(())
+                }
+            })
+        };
+        if let Some(fb) = feedback {
+            self.status = fb.to_owned();
+        }
+    }
     pub(super) fn update_voice(&mut self) -> bool {
         let v = &mut self.voice;
         if !v.busy() && !v.has_recovery() {
@@ -337,9 +390,18 @@ impl Desktop {
                     v.style_override = None;
                     break;
                 }
-                Update::Commit(target, text) => {
-                    v.record_raw_transcript(text.clone(), is_sensitive);
-                    let delivered = v.deliver(target, text, |delta| {
+                Update::Commit(target, raw) => {
+                    let effective = v.effective_style(base_style, is_sensitive);
+                    let styled = if !is_sensitive
+                        && effective.filler_cleanup
+                        && !matches!(effective.scope, voice::Style::Literal)
+                    {
+                        voice::cleanup_deterministic(&raw, effective)
+                    } else {
+                        raw.clone()
+                    };
+                    v.record_voice_commit(styled.clone(), raw, is_sensitive);
+                    let delivered = v.deliver(target, styled, |delta| {
                         matches_target(
                             target.generation,
                             self.generation,
@@ -468,23 +530,74 @@ mod tests {
             voice::VoiceRegister::Formal
         );
 
-        // 1-tap revert_to_raw restores raw transcript with feedback and clears on reuse/sensitive
-        d.record_raw_transcript("어 회의 시작할게요".into(), false);
+        // 1-tap revert_to_raw_in_place replaces styled text with raw text when supported
+        d.record_voice_commit("회의 시작할게요".into(), "어 회의 시작할게요".into(), false);
         assert!(d.has_raw_revert());
+        let mut replaced = None;
+        let fb = d.revert_to_raw_in_place(false, |op| match op {
+            RevertOp::Replace(styled, raw) => {
+                replaced = Some((styled.to_owned(), raw.to_owned()));
+                Ok(())
+            }
+            RevertOp::Delete(_) => panic!("delete should not run when replace succeeds"),
+            RevertOp::Commit(_) => panic!("commit should not run when replace succeeds"),
+        });
+        assert_eq!(fb, Some("원문으로 교체됨"));
         assert_eq!(
-            d.revert_to_raw(false),
-            Some(("어 회의 시작할게요".into(), "원문으로 복원됨"))
+            replaced,
+            Some(("회의 시작할게요".into(), "어 회의 시작할게요".into()))
         );
         assert!(!d.has_raw_revert());
-        assert_eq!(d.revert_to_raw(false), None);
 
         // Sensitive clears/suppresses override and raw transcript
-        d.record_raw_transcript("secret".into(), false);
-        assert_eq!(d.revert_to_raw(true), None);
+        d.record_voice_commit("secret".into(), "secret".into(), false);
+        assert_eq!(d.revert_to_raw_in_place(true, |_| Ok(())), None);
+        assert!(!d.has_raw_revert());
         assert_eq!(d.register_label(base, true), "원문");
 
         // Clear resets snapshot and override
         d.clear();
         assert_eq!(d.register_label(base, false), "원문");
+    }
+
+    #[test]
+    fn in_place_voice_revert_falls_back_through_delete_commit_and_non_destructive_commit() {
+        let mut d = Dictation::default();
+
+        // 1) V1-style delete_before + commit fallback when atomic replace_before is unavailable
+        d.record_voice_commit("정리된 문장".into(), "어 정리된 문장".into(), false);
+        let mut ops = Vec::new();
+        let fb = d.revert_to_raw_in_place(false, |op| match op {
+            RevertOp::Replace(_, _) => Err("Atomic replacement unavailable".into()),
+            RevertOp::Delete(expected) => {
+                ops.push(format!("del:{expected}"));
+                Ok(())
+            }
+            RevertOp::Commit(raw) => {
+                ops.push(format!("commit:{raw}"));
+                Ok(())
+            }
+        });
+        assert_eq!(fb, Some("원문으로 교체됨"));
+        assert_eq!(ops, vec!["del:정리된 문장", "commit:어 정리된 문장"]);
+
+        // 2) Safe non-destructive commit fallback when neither replace nor delete is supported
+        d.record_voice_commit("정리된 문장".into(), "음 정리된 문장".into(), false);
+        let mut committed = None;
+        let fb2 = d.revert_to_raw_in_place(false, |op| match op {
+            RevertOp::Replace(_, _) | RevertOp::Delete(_) => Err("unavailable".into()),
+            RevertOp::Commit(raw) => {
+                committed = Some(raw.to_owned());
+                Ok(())
+            }
+        });
+        assert_eq!(fb2, Some("원문 추가 입력됨 (제자리 교체 미지원)"));
+        assert_eq!(committed.as_deref(), Some("음 정리된 문장"));
+
+        // 3) Blur / focus-change clears pending revert state
+        d.record_voice_commit("a".into(), "b".into(), false);
+        assert!(d.has_raw_revert());
+        d.clear_raw_revert();
+        assert!(!d.has_raw_revert());
     }
 }

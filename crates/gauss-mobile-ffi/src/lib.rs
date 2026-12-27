@@ -1,10 +1,12 @@
-//! Pure-Rust panic-safe C-ABI mobile core for iOS (UIInputViewController) and
+//! Pure-Rust panic-safe C-ABI & Android JNI mobile core for iOS (UIInputViewController) and
 //! Android (InputMethodService). Zero GPUI, zero Wayland, zero X11, zero C++.
+pub mod jni;
 use gauss_keyboard::{
     keyboard::Keyboard,
     runtime::{Edit, Session},
     settings::Settings,
 };
+pub use jni::*;
 use serde::Serialize;
 use std::{
     ffi::{c_char, CStr, CString},
