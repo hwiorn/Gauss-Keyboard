@@ -425,13 +425,242 @@ impl Corrections {
         true
     }
 }
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Style {
     #[default]
     Literal,
     Segment,
     Whole,
 }
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum VoiceRegister {
+    #[default]
+    Raw,
+    Casual,
+    Polite,
+    Formal,
+    Brief,
+}
+
+impl VoiceRegister {
+    /// 1-tap cycle: 원문 -> 해요 -> 합쇼 -> 보고 -> 반말 -> 원문
+    pub fn next(self) -> Self {
+        match self {
+            Self::Raw => Self::Polite,
+            Self::Polite => Self::Formal,
+            Self::Formal => Self::Brief,
+            Self::Brief => Self::Casual,
+            Self::Casual => Self::Raw,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Raw => "원문",
+            Self::Casual => "반말",
+            Self::Polite => "해요",
+            Self::Formal => "합쇼",
+            Self::Brief => "보고",
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum VoiceFormat {
+    #[default]
+    Inline,
+    Paragraph,
+    Bullets,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VoiceStyleConfig {
+    pub scope: Style,
+    pub register: VoiceRegister,
+    pub format: VoiceFormat,
+    pub filler_cleanup: bool,
+}
+
+impl Default for VoiceStyleConfig {
+    fn default() -> Self {
+        Self {
+            scope: Style::Literal,
+            register: VoiceRegister::Raw,
+            format: VoiceFormat::Inline,
+            filler_cleanup: false,
+        }
+    }
+}
+
+impl VoiceStyleConfig {
+    /// Segment mode clamps multiline formats (Paragraph/Bullets) to Inline so
+    /// incremental chunks remain coherent.
+    pub fn effective(self) -> Self {
+        if matches!(self.scope, Style::Segment) {
+            Self {
+                format: VoiceFormat::Inline,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
+    pub fn allows_multiline(self, sensitive: bool) -> bool {
+        !sensitive && self.effective().format != VoiceFormat::Inline
+    }
+
+    /// Zero-tap smart defaults per app category when smart styling is enabled.
+    /// Defaults to Raw/Literal (`REQ-VOICE-11`) unless explicitly enabled.
+    pub fn for_category(category: &str, coding: bool, smart_enabled: bool) -> Self {
+        if !smart_enabled || coding {
+            return Self::default();
+        }
+        match category {
+            "terminal" | "shell" | "code" | "coding" => Self::default(),
+            "chat" | "messenger" => Self {
+                scope: Style::Whole,
+                register: VoiceRegister::Polite,
+                format: VoiceFormat::Inline,
+                filler_cleanup: true,
+            },
+            "mail" | "email" => Self {
+                scope: Style::Whole,
+                register: VoiceRegister::Formal,
+                format: VoiceFormat::Paragraph,
+                filler_cleanup: true,
+            },
+            "notes" | "docs" => Self {
+                scope: Style::Whole,
+                register: VoiceRegister::Brief,
+                format: VoiceFormat::Bullets,
+                filler_cleanup: true,
+            },
+            _ => Self::default(),
+        }
+    }
+
+    /// Immediate Korean feedback string for status bar / pill taps.
+    pub fn feedback(self, has_llm_grant: bool) -> &'static str {
+        let eff = self.effective();
+        match eff.register {
+            VoiceRegister::Raw if eff.filler_cleanup && !matches!(eff.scope, Style::Literal) => {
+                "오프라인 추임새 정리"
+            }
+            VoiceRegister::Raw => "원문 그대로 입력",
+            _ if !has_llm_grant => "오프라인 정리 (격식 변환은 모델 필요)",
+            VoiceRegister::Polite => "해요체 적용 예정",
+            VoiceRegister::Formal => "합쇼체 적용 예정",
+            VoiceRegister::Brief => "개조식 보고 적용 예정",
+            VoiceRegister::Casual => "반말 적용 예정",
+        }
+    }
+}
+
+fn is_standalone_filler(token: &str) -> bool {
+    let trimmed = token.trim_end_matches([',', '.', '…']);
+    let lower = trimmed.to_ascii_lowercase();
+    matches!(lower.as_str(), "uh" | "um" | "er")
+        || matches!(
+            token,
+            "어" | "어..."
+                | "어…"
+                | "어,"
+                | "음"
+                | "음..."
+                | "음…"
+                | "음,"
+                | "그..."
+                | "그…"
+                | "저기..."
+                | "저기…"
+        )
+        || matches!(trimmed, "어" | "음") && token != trimmed
+}
+
+/// Tier 1: Deterministic offline cleanup (< 1 ms, zero API cost).
+/// Strips standalone hesitation fillers at token boundaries without mutating
+/// content words (e.g. "어머니", "음악") or Korean verb endings, collapses
+/// immediate hesitation stutters, and normalizes spacing before punctuation.
+pub fn cleanup_deterministic(text: &str, config: VoiceStyleConfig) -> String {
+    let effective = config.effective();
+    if matches!(effective.scope, Style::Literal) || !effective.filler_cleanup {
+        return text.to_owned();
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    for token in text.split_whitespace() {
+        if is_standalone_filler(token) {
+            continue;
+        }
+        if let Some(&prev) = kept.last() {
+            if prev.to_lowercase() == token.to_lowercase() {
+                continue;
+            }
+        }
+        kept.push(token);
+    }
+    if kept.is_empty() {
+        return text.trim().to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    for token in kept {
+        let closing_punct = token.len() == 1
+            && matches!(token.as_bytes()[0], b'.' | b',' | b'!' | b'?' | b';' | b':');
+        if !out.is_empty() && !closing_punct {
+            out.push(' ');
+        }
+        out.push_str(token);
+    }
+    out
+}
+
+/// Tier 2: Compile a deterministic, minimal system prompt from non-default
+/// `VoiceStyleConfig` fields for local LLM / BYOK providers.
+pub fn compile_voice_prompt(config: VoiceStyleConfig) -> String {
+    let effective = config.effective();
+    let mut parts = vec!["Clean the transcript without adding information."];
+    match effective.register {
+        VoiceRegister::Raw => {}
+        VoiceRegister::Casual => parts.push("Use casual conversational tone (반말/casual)."),
+        VoiceRegister::Polite => parts.push("Use polite Korean 해요체 (polite)."),
+        VoiceRegister::Formal => parts.push("Use formal Korean 합쇼체 (formal)."),
+        VoiceRegister::Brief => parts.push("Use concise Korean report/brief style (개조식)."),
+    }
+    match effective.format {
+        VoiceFormat::Inline => {}
+        VoiceFormat::Paragraph => parts.push("Format as clean paragraphs separated by newlines."),
+        VoiceFormat::Bullets => {
+            parts.push("Format as concise bullet points separated by newlines.")
+        }
+    }
+    if effective.filler_cleanup {
+        parts.push("Remove speech fillers and stutters.");
+    }
+    parts.join(" ")
+}
+
+/// Sanitize LLM/cleanup output: allow `\n` ONLY for Paragraph/Bullets on
+/// non-sensitive targets; strictly reject all other control chars (`\x00`, `\r`, `\x1b`, etc.).
+pub fn sanitize_voice_output(
+    text: &str,
+    config: VoiceStyleConfig,
+    sensitive: bool,
+) -> Option<String> {
+    if text.trim().is_empty() || text.len() > 16384 {
+        return None;
+    }
+    let allow_newline = config.allows_multiline(sensitive);
+    if text
+        .chars()
+        .any(|c| c.is_control() && !(allow_newline && c == '\n'))
+    {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
 #[derive(Default)]
 pub struct Styler {
     style: Style,
@@ -450,19 +679,35 @@ impl Styler {
         last: bool,
         process: impl FnOnce(&str) -> Result<String, Error>,
     ) -> Option<String> {
-        if matches!(self.style, Style::Literal) {
+        let config = VoiceStyleConfig {
+            scope: self.style,
+            ..VoiceStyleConfig::default()
+        };
+        self.push_with_config(text, last, config, false, process)
+    }
+
+    pub fn push_with_config(
+        &mut self,
+        text: &str,
+        last: bool,
+        config: VoiceStyleConfig,
+        sensitive: bool,
+        process: impl FnOnce(&str) -> Result<String, Error>,
+    ) -> Option<String> {
+        let effective = config.effective();
+        if sensitive || matches!(effective.scope, Style::Literal) {
             return Some(text.into());
         }
         self.pending.push_str(text);
-        if matches!(self.style, Style::Whole) && !last {
+        if matches!(effective.scope, Style::Whole) && !last {
             return None;
         }
         let raw = std::mem::take(&mut self.pending);
         Some(
             process(&raw)
                 .ok()
-                .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
-                .unwrap_or(raw),
+                .and_then(|s| sanitize_voice_output(&s, effective, sensitive))
+                .unwrap_or_else(|| cleanup_deterministic(&raw, effective)),
         )
     }
 }

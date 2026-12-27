@@ -62,6 +62,8 @@ pub struct Profile {
     pub dictionary: Vec<String>,
     pub voice_model: String,
     pub voice_style: String,
+    #[serde(default)]
+    pub voice_config: crate::voice::VoiceStyleConfig,
     pub cloud: bool,
     pub cloud_voice: bool,
     pub cloud_prediction: bool,
@@ -145,6 +147,7 @@ impl Default for Profile {
             dictionary: vec![],
             voice_model: "cohere-transcribe-2.0-nano".into(),
             voice_style: "literal".into(),
+            voice_config: crate::voice::VoiceStyleConfig::default(),
             cloud: false,
             cloud_voice: false,
             cloud_prediction: false,

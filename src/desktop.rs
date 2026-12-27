@@ -651,6 +651,51 @@ impl Render for Desktop {
                     cx.notify();
                 })),
             );
+            if !self.session.restricted() {
+                let reg_label = self
+                    .voice
+                    .register_label(self.session.profile().voice_config, false);
+                bar = bar.child(
+                    keycap(1102, reg_label.to_owned(), false, dark, accent)
+                        .debug_selector(|| "voice-register-pill".into())
+                        .h_full()
+                        .px(padding)
+                        .min_w(px(40.))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            let base = s.session.profile().voice_config;
+                            let restricted = s.session.restricted();
+                            let has_grant = s.session.allows_cloud()
+                                && s.session.profile().allows(crate::voice::Feature::Voice);
+                            s.status = s
+                                .voice
+                                .cycle_register(base, restricted, has_grant)
+                                .to_owned();
+                            cx.notify();
+                        })),
+                );
+                if self.voice.has_raw_revert() {
+                    bar = bar.child(
+                        keycap(1103, "원문복원".into(), false, dark, accent)
+                            .debug_selector(|| "voice-revert-pill".into())
+                            .h_full()
+                            .px(padding)
+                            .min_w(px(48.))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                if let Some((raw, fb)) =
+                                    s.voice.revert_to_raw(s.session.restricted())
+                                {
+                                    if let Some(b) = s.backend.as_mut() {
+                                        let _ = b.commit(&raw);
+                                    } else {
+                                        s.sample = raw;
+                                    }
+                                    s.status = fb.to_owned();
+                                }
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
             if self.voice.busy() || self.voice.has_recovery() {
                 bar = bar.child(
                     keycap(1101, "Cancel".into(), false, dark, accent)
