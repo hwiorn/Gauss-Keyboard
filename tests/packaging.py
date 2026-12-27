@@ -1,5 +1,6 @@
 """Run at repository root after building gauss-keyboard in release mode."""
 import os
+import shutil
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -21,11 +22,30 @@ class Packaging(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
 
+    def verify_notices(self, path):
+        notices = path.read_bytes()
+        for name in ("ja/LICENSE", "ja/README.md", "zh/LICENSE.txt", "zh/README.md",
+                     "cldr/LICENSE.txt", "cldr/SOURCES.json", "common/NOTICE.md", "common/sources.json"):
+            self.assertIn(Path("data/lexicons", name).read_bytes(), notices, name)
+
+    def test_reject_raw_corpus(self):
+        generator = self.root / "packaging/lexicon-notices.py"
+        generator.parent.mkdir()
+        shutil.copy("packaging/lexicon-notices.py", generator)
+        lex = self.root / "data/lexicons"
+        shutil.copytree("data/lexicons", lex)
+        subprocess.run(["python3", "-I", generator], stdout=subprocess.DEVNULL, check=True)
+        (lex / "common/sentences_CC0.csv").write_text("raw fixture")
+        result = subprocess.run(["python3", "-I", generator], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Unexpected lexicon", result.stderr)
+
     def test_roundtrip(self):
         self.call("install")
         self.assertEqual(self.exe.read_bytes(), self.source.read_bytes())
         notice = self.exe.resolve().parent / "THIRD_PARTY_NOTICES"
         self.assertIn("2024-2026 from104", notice.read_text())
+        self.verify_notices(notice.parent / "LEXICON_NOTICES")
         self.assertEqual(self.desktop.is_file(), self.gui)
         self.call("install", False)
         self.call("uninstall")
@@ -82,6 +102,7 @@ class Packaging(unittest.TestCase):
             recipe = (self.root / path).read_text()
             for contents in inputs:
                 self.assertIn(hashlib.sha256(contents.encode()).hexdigest(), recipe)
+            self.assertIn("LEXICON_NOTICES", (self.root / path).read_text())
             if path.startswith("PKGBUILD"):
                 subprocess.run(["bash", "-n", self.root / path], check=True)
 
@@ -92,12 +113,19 @@ class Packaging(unittest.TestCase):
         self.assertEqual((self.root / "usr/bin/gauss-keyboard").read_bytes(), self.source.read_bytes())
         self.assertIn("2024-2026 from104", (self.root / "usr/share/doc/gauss-keyboard/copyright").read_text())
         self.assertEqual((self.root / "usr/share/applications" / self.desktop.name).exists(), self.gui)
+        self.verify_notices(self.root / "usr/share/doc/gauss-keyboard/LEXICON_NOTICES")
         archive, = self.root.glob("*.tar.gz")
         subprocess.run(["tar", "-xzf", archive, "-C", self.root], check=True)
         self.assertEqual((self.root / "gauss-keyboard").read_bytes(), self.source.read_bytes())
         self.assertEqual((self.root / "LICENSE").read_bytes(), Path("LICENSE").read_bytes())
-        for filename in ("install.sh", "uninstall.sh"):
-            subprocess.run([self.root / filename], cwd="/", env=dict(os.environ, HOME=self.tmp.name), check=True)
+        self.verify_notices(self.root / "LEXICON_NOTICES")
+        refused = subprocess.run([self.root / "install.sh"], cwd="/", env=dict(HOME=self.tmp.name))
+        self.assertNotEqual(refused.returncode, 0)
+        if os.environ.get("GAUSS_REQUIRE_GUI") == "1":
+            for tool in ("gauss-asr", "gauss-vad"):
+                self.assertEqual((self.root / (tool + ".NOTICES")).read_bytes(),
+                                 Path("tools", tool, "THIRD_PARTY_NOTICES").read_bytes())
+                self.assertTrue(os.access(self.root / tool, os.X_OK))
 
 
 if __name__ == "__main__":

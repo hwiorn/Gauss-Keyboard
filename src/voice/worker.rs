@@ -26,7 +26,34 @@ pub enum Update {
     Done,
 }
 pub fn selected_model_ready() -> bool {
-    local::selected().is_ok()
+    Worker::check_ready().is_ok()
+}
+
+fn sidecars(executable: &std::path::Path) -> Result<(PathBuf, PathBuf)> {
+    let helper = |name: &str| {
+        let path = executable.with_file_name(name);
+        if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0)
+            || !path.to_str().is_some_and(local::executable)
+        {
+            return Err(format!(
+                "Voice setup required: install executable {name} beside gauss-keyboard"
+            ));
+        }
+        Ok(path)
+    };
+    Ok((helper("gauss-asr")?, helper("gauss-vad")?))
+}
+
+fn microphone_config() -> Result<Config> {
+    let (model, lang) = local::selected()?;
+    let executable = env::current_exe().map_err(|_| "No program directory")?;
+    let (runner, vad) = sidecars(&executable)?;
+    Ok(Config {
+        runner,
+        model,
+        lang,
+        vad: Some(vad),
+    })
 }
 struct Config {
     runner: PathBuf,
@@ -42,6 +69,7 @@ enum Input {
 #[derive(Default)]
 struct Control {
     stop: AtomicBool,
+    recognizing: AtomicBool,
     preview: Mutex<Option<(Target, String)>>,
     cancel: AtomicBool,
 }
@@ -292,41 +320,20 @@ impl Worker {
     pub fn pending(&self) -> bool {
         self.active.is_some()
     }
+    pub fn check_ready() -> Result<()> {
+        microphone_config().map(|_| ())
+    }
     pub fn start(&mut self, target: Target) -> Result<()> {
         if target.sensitive {
             return Err("Sensitive input".into());
         }
-        let (model, lang) = local::selected()?;
-        let executable = env::current_exe().map_err(|_| "No program directory")?;
-        let vad = executable.with_file_name("gauss-vad");
-        self.start_live(
-            target,
-            Input::Microphone,
-            Config {
-                runner: executable.with_file_name("gauss-asr"),
-                model,
-                lang,
-                vad: vad.is_file().then_some(vad),
-            },
-        )
+        self.start_live(target, Input::Microphone, microphone_config()?)
     }
     pub fn start_batch(&mut self, target: Target) -> Result<()> {
         if target.sensitive {
             return Err("Sensitive input".into());
         }
-        let (model, lang) = local::selected()?;
-        let executable = env::current_exe().map_err(|_| "No program directory")?;
-        let vad = executable.with_file_name("gauss-vad");
-        self.launch(
-            target,
-            Input::Microphone,
-            Config {
-                runner: executable.with_file_name("gauss-asr"),
-                model,
-                lang,
-                vad: vad.is_file().then_some(vad),
-            },
-        )
+        self.launch(target, Input::Microphone, microphone_config()?)
     }
     fn launch(&mut self, target: Target, input: Input, cfg: Config) -> Result<()> {
         if target.sensitive || self.pending() {
@@ -370,6 +377,15 @@ impl Worker {
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => Update::Failed("Voice worker exited".into()),
         };
+        // A short recording can finish while the CPU runner is still starting.
+        // The two senders may race, so enforce monotonic phases at the receiver.
+        let control = &self.active.as_ref()?.0;
+        if matches!(update, Update::Recognizing) {
+            control.recognizing.store(true, Ordering::Release);
+        } else if matches!(update, Update::Recording) && control.recognizing.load(Ordering::Acquire)
+        {
+            return None;
+        }
         if matches!(update, Update::Failed(_) | Update::Done) {
             self.active = None;
             self.view = None;
@@ -421,7 +437,6 @@ impl Worker {
         }
         if let Some((t, s, _)) = &mut self.deferred {
             if target == *t {
-                s.push(' ');
                 s.push_str(&text);
                 return;
             }

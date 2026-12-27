@@ -14,6 +14,10 @@ hold and hold-touch check q -> 1 after 650ms. select checks two fingers on Space
 select-safe asserts refusal, not selection. cancel and drop check cancellation and driver disconnect without touch-up.
 kwrite edits a blank temporary file in a new user and network namespace.
 x11 checks settings and preview; phone resizes each to 360x300.
+Use ja|pinyin|chewing to check native GTK conversion. Optional final
+unlocked|locked|unknown selects private session_fixture.py or unavailable
+logind. Test raw only: ja password, ja locked, locale ja locked.
+locale ID starts a fresh single-language XIM case; compares exact UTF-8 target bytes.
 xim opts a private libX11 client into @im=gauss, locale ko_KR.UTF-8.
 symbols checks that untrusted XIM targets receive no tool input.
 Run Xvfb modes sequentially with xdotool, xwininfo, xprop, and libX11.so.6.
@@ -28,9 +32,23 @@ import json
 import sys
 import tempfile
 
+cases = dict(item.split(":") for item in (
+    "ar:ض az:q be:й bg:я bs:z ca:q chewing:你好 cs:z da:q de:z el:ε en:q "
+    "en@dv:' eo:q es:á fa:ض fi:q fr:a fr-ch:z gd:q he:ק hr:z hu:z is:q "
+    "it:q ja:日本 ko:한글 lt:q lv:q mk:љ nb:q nl:q pinyin:你好 pl:q pt:q "
+    "ro:q ru:й sl:z sr:љ sv:q th:ไ tr:ı uk:й").split())
+password=sys.argv[-1]=="password"
+if password: sys.argv[-1]="unlocked"
+monitor=sys.argv.pop() if sys.argv[-1] in ("unlocked","locked","unknown") else None
+locale_id = None
+if len(sys.argv)==4 and sys.argv[2]=="locale" and sys.argv[3] in cases:
+    locale_id=sys.argv.pop()
+    sys.argv[2]="xim"
+if sys.argv[2:] in [["ja"],["pinyin"],["chewing"]]:
+    locale_id=sys.argv[2]
 binary = Path(sys.argv[1]).resolve(strict=True)
-if sys.argv[2:] not in [[],["phone"],["xim"],["symbols"],["x11"],["legacy"],["regression"],["edit"],["qt"],["reopen"],["touch"],["hide"],["edit-safe"],["qt-safe"],["select"],["select-safe"],["cancel"],["drop"],["kwrite"],["hold"],["hold-touch"]]:
-    sys.exit("usage: nested.py /path/to/gauss-keyboard [phone|xim|symbols|x11|legacy|regression|edit|qt|reopen|touch|hide|edit-safe|qt-safe|select|select-safe|cancel|drop|kwrite|hold|hold-touch]")
+if sys.argv[2:] not in [[],["ja"],["pinyin"],["chewing"],["compact"],["phone"],["xim"],["symbols"],["x11"],["legacy"],["regression"],["edit"],["qt"],["reopen"],["touch"],["hide"],["edit-safe"],["qt-safe"],["select"],["select-safe"],["cancel"],["drop"],["kwrite"],["hold"],["hold-touch"]]:
+    sys.exit("usage: nested.py /path/to/gauss-keyboard [locale ID|compact|phone|xim|symbols|x11|legacy|regression|edit|qt|reopen|touch|hide|edit-safe|qt-safe|select|select-safe|cancel|drop|kwrite|hold|hold-touch]")
 x11 = sys.argv[2:] in [["x11"],["phone"],["xim"],["symbols"]]
 d = Path(tempfile.mkdtemp(prefix="gauss-nested-",dir="/tmp"))
 print(d,flush=True)
@@ -38,10 +56,29 @@ print(d,flush=True)
 (d/"fb").mkdir()
 (d/"config/gauss").mkdir(parents=True)
 (d/"config/gauss/settings.json").write_text('{"languages":["en","ko"],"voice_enabled":false}')
+if (password or monitor=="locked") and (locale_id!="ja" or (password and x11)):
+    sys.exit("Use ja password, ja locked, or locale ja locked")
+if locale_id:
+    (d/"config/gauss/settings.json").write_text(json.dumps({"languages":[locale_id],"voice_enabled":False,"show_suggestions":False}))
+    (d/"expected").write_text(cases[locale_id]+(" " if locale_id in ("ko",) else ""))
+    if monitor=="locked":
+        (d/"expected").write_text("njhknあ")
+    points="52:158"
+    if cases[locale_id]=="z": points="505:158"
+    if locale_id in ("el","he"): points="232:158"
+    if locale_id=="tr": points="687:158"
+    if locale_id=="es": points="52:127"
+    if locale_id=="th": points="142:158"
+    if locale_id=="ko": points="460:196 762:196 158:196 324:140 762:245 358:196 460:305"
+    if locale_id=="ja": points="663:273 687:196 561:235 777:196 663:273 70:120"
+    if locale_id=="pinyin": points="663:264 687:173 561:219 57:219 777:173 70:120"
+    if locale_id=="chewing": points="158:235 596:196 358:273 860:235 70:120"
+    (d/"points").write_text(points)
 (d/"gauss").symlink_to(binary)
 if not x11:
     (d/"driver").symlink_to(binary.with_name("gauss-isolated-click").resolve(strict=True))
 env=dict(HOME=str(d),XDG_RUNTIME_DIR=str(d/"runtime"),XDG_CONFIG_HOME=str(d/"config"),XDG_STATE_HOME=str(d/"state"),XDG_DATA_HOME=str(d/"data"),XDG_CACHE_HOME=str(d/"cache"),PATH="/usr/bin:/bin",LANG="C.UTF-8",LIBGL_ALWAYS_SOFTWARE="1",VK_DRIVER_FILES="/usr/share/vulkan/icd.d/lvp_icd.x86_64.json",GSETTINGS_BACKEND="memory",QT_QPA_PLATFORM="wayland",GDK_BACKEND="wayland")
+if password: env["GAUSS_QA_PASSWORD"]="yes"
 if sys.argv[2:]:
     env["GAUSS_TEST_GEOMETRY"]=sys.argv[2].removesuffix("-safe")
 def script(name,body):
@@ -73,7 +110,23 @@ if [[ ${GAUSS_TEST_GEOMETRY:-} = kwrite ]]; then
 elif [[ ${GAUSS_TEST_GEOMETRY:-} = qt ]]; then
     WAYLAND_DEBUG=client kdialog --title "Gauss Qt test" --inputbox "Gauss isolated field" >result.log 2>editor.log &
 else
-    WAYLAND_DEBUG=client zenity --entry --title="Gauss isolated field" --text="Gauss test" >result.log 2>editor.log &
+    if test "${GAUSS_QA_PASSWORD:-}" = yes; then
+        WAYLAND_DEBUG=client python3 - >result.log 2>editor.log <<'SECRET' &
+import gi
+gi.require_version("Gtk","4.0")
+from gi.repository import Gtk, GLib
+win=Gtk.Window()
+entry=Gtk.Entry()
+entry.set_visibility(False)
+entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+win.set_child(entry)
+win.present()
+entry.grab_focus()
+GLib.MainLoop().run()
+SECRET
+    else
+        WAYLAND_DEBUG=client zenity --entry --title="Gauss isolated field" --text="Gauss test" >result.log 2>editor.log &
+    fi
 fi
 sleep 4
 busctl --user introspect org.kde.KWin /VirtualKeyboard >vk.log || true
@@ -87,6 +140,9 @@ if [[ ${GAUSS_TEST_GEOMETRY:-} = edit || ${GAUSS_TEST_GEOMETRY:-} = qt ]]; then
 fi
 ''')
 kwin=["kwin_wayland","--no-lockscreen","--no-global-shortcuts","--no-kactivities","--socket","gauss-test","--width","1280","--height","800","--inputmethod",str(d/"ime"),"--exit-with-session",str(d/"client")]
+if sys.argv[2:]==["compact"]:
+    kwin[kwin.index("--width")+1]="360"
+    kwin[kwin.index("--height")+1]="300"
 if not x11:
     kwin.append("--virtual")
 args=["dbus-run-session","--"]+kwin
@@ -141,7 +197,7 @@ done
         script("preview",'''./gauss --keyboard-x11 &
 app=$!
 trap 'kill "$app" 2>/dev/null || true' EXIT
-sleep 3
+sleep 1
 xprop -root XIM_SERVERS | tee server.log | grep -q "@server=gauss" || exit 1
 LANG=ko_KR.UTF-8 XMODIFIERS=@im=gauss python3 -u - >committed 2>client.log <<'PYX' &
 import ctypes as c
@@ -183,18 +239,21 @@ while True:
 PYX
 client=$!
 trap 'kill "$app" "$client" 2>/dev/null || true' EXIT
-sleep 2
+sleep 1
 xwininfo -root -tree >tree.log
 cp fb/Xvfb_screen0 input.xwd
 test -f focused
 id=$(xdotool search --onlyvisible --pid "$app" --class gauss-keyboard | head -1)
 test -n "$id"
-if test "$GAUSS_TEST_GEOMETRY" = symbols; then
+if test -f points; then
+    points=$(cat points)
+elif test "$GAUSS_TEST_GEOMETRY" = symbols; then
     points="700:30 110:80 35:140"
 else
     points="52:140 194:305 460:196 762:196 158:196 324:140 762:245 358:196 460:305"
 fi
 for point in $points; do
+    if test "$point" = 70:120; then cp fb/Xvfb_screen0 candidates.xwd; fi
     xdotool mousemove --window "$id" "${point%:*}" "${point#*:}" click 1
     sleep 0.25
     if test "$point" = 110:80; then cp fb/Xvfb_screen0 symbols.xwd; fi
@@ -202,18 +261,43 @@ done
 sleep 0.5
 cp fb/Xvfb_screen0 result.xwd
 kill -0 "$client"
-if test "$GAUSS_TEST_GEOMETRY" = symbols; then
+if test -f expected; then
+    cmp expected committed
+elif test "$GAUSS_TEST_GEOMETRY" = symbols; then
     test ! -s committed
 else
     printf 'q한글 ' | cmp - committed
 fi
 ''')
     args=["xvfb-run","-a","-s",f"-screen 0 1400x960x24 -nolisten tcp -fbdir {d}/fb","dbus-run-session","--",str(d/"preview")]
+if monitor:
+    env["DBUS_SYSTEM_BUS_ADDRESS"]="unix:path="+str(d/"runtime/session-fixture")
+    if monitor=="locked": (d/"locked").touch()
+    if monitor!="unknown":
+        fixture=Path(__file__).with_name("session_fixture.py").resolve(strict=True)
+        (d/"session_fixture.py").symlink_to(fixture)
+        script("testbus",'''dbus-daemon --session --nofork --address="$DBUS_SYSTEM_BUS_ADDRESS" &
+bus=$!
+sleep 0.2
+python3 session_fixture.py >probes.log &
+mock=$!
+trap 'kill "$mock" "$bus"' EXIT
+sleep 0.3
+loginctl show-session self -p LockedHint -p Seat >login.log
+grep -q "Seat=qa" login.log
+"$@"
+''')
+        args=[str(d/"testbus"),*args]
 with (d/"run.log").open("w") as log:
     p=sp.run(["timeout","-k","2","16",*args],cwd=d,env=env,stdout=log,stderr=sp.STDOUT)
 print("status",p.returncode)
 if p.returncode:
     sys.exit(p.returncode)
+if monitor in ("locked","unlocked"):
+    if ("LockedHint=yes" if monitor=="locked" else "LockedHint=no") not in (d/"login.log").read_text():
+        sys.exit("Incorrect fixture lock state")
+    if (d/"probes.log").read_text().count("probe")<2:
+        sys.exit("Monitor fixture not consulted by Gauss")
 if not x11:
     ime=(d/"ime.log").read_text()
     editor=(d/"editor.log").read_text()
@@ -223,6 +307,20 @@ if not x11:
     require("zwp_input_method_v1" not in (d/"registry.log").read_text(),"IME advertised to test editor")
     require(any("bind(" in line and "zwp_input_method_v1" in line for line in ime.splitlines()),"No IME bind")
     require(any("zwp_input_method_v1" in line and ".activate(" in line for line in ime.splitlines()),"No activated target")
+    if password or monitor=="locked":
+        if password:
+            require(".content_type(192, 8)" in ime, "Missing password signal")
+        require(".preedit_string(" not in ime, "Restricted preedit")
+        raw=[line.split('.commit_string("',1)[1].split('"',1)[0] for line in editor.splitlines() if '.commit_string("' in line]
+        require("".join(raw)=="njhknあ", "Restricted input must be literal only")
+        print("Literal input only; no preedit or conversion")
+        sys.exit(0)
+    if locale_id:
+        expected=cases[locale_id]
+        require(f'commit_string("{expected}")' in editor,"Conversion not committed")
+        require(f'set_surrounding_text("{expected}", 6, 6)' in editor,"Wrong editor result")
+        print("Verified GTK",locale_id,expected)
+        sys.exit(0)
     if sys.argv[2:] == ["reopen"]:
         require(ime.count(".activate(")>=3 and ime.count(".deactivate(")>=2, "Missing reactivation")
         for log in ("editor.log","again.log","last.log"):
@@ -278,6 +376,8 @@ if not x11:
         print("Verified editor deletion and Ctrl+A replacement")
         sys.exit(0)
     require(any("zwp_text_input_v3" in line and ".enable(" in line for line in editor.splitlines()),"No editor text input")
+    if sys.argv[2:]==["compact"]:
+        require(any("layer_surface" in line and ".configure(" in line and ", 360, 300)" in line for line in ime.splitlines()),"Wrong compact layer size")
     require("get_layer_surface(" in ime and "ack_configure(" in ime,"No layer surface")
     require('commit_string(' in ime and 'commit_string("q")' in editor, "Missing q commit in test editor")
     require('set_surrounding_text("q", 1, 1)' in editor, "Editor did not retain q")

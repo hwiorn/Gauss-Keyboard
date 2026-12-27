@@ -1,3 +1,4 @@
+mod cli;
 use gauss_keyboard::{
     language::LanguageEngine,
     layouts::{Layout, LayoutComposer},
@@ -16,6 +17,12 @@ const USAGE: &str = "Usage: gauss-keyboard <command>
   --keyboard-x11             Open an opt-in XIM keyboard for X11 apps (gui feature)
   --keyboard | --settings   Open the keyboard or settings (gui feature)
   --preview                 Open a standalone keyboard preview (gui feature)
+  --languages               List installed input methods and text directions
+  --compose --language ID KEYS  QWERTY positions, Shift via uppercase, or IME input
+  --dictionary list          Installed user dictionaries only
+  --dictionary import ID FILE [--replace] | merge ID FILE  UTF-8 words or word<TAB>count
+  --dictionary query ID PREFIX [--starter]  Search active or immutable starter data
+  --dictionary delete ID --confirm
   --export-pack ID | --compose-pack FILE keys | --chord-pack FILE keys
   --compose [layout] keys   dubeolsik (default), cheonjiin, naratgul, 3-90, 3-91, qwerty, dvorak, colemak, workman
   [--profile name] --type keys               Simulate a focused Korean text field locally
@@ -89,6 +96,10 @@ fn run(args: &[&str]) -> Result<Option<String>, String> {
                 "disabled"
             }
         ),
+        ["--languages"] => cli::languages(),
+        ["--compose", "--language", id, keys] => cli::compose(id, keys)?,
+        ["--compose", "--language", ..] => return Err(USAGE.into()),
+        ["--dictionary", rest @ ..] => cli::dictionary(rest)?,
         // These routes bypass the local catalog CLI. Check the switch before
         // opening PCM, installing signal handlers, or staging any model.
         ["--voice", "download" | "import-nano" | "stream", ..]

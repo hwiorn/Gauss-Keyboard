@@ -1,5 +1,6 @@
 //! GPUI surfaces for an active Wayland IME, isolated preview and settings.
 mod dictation;
+mod dictionaries;
 mod prefs;
 mod tools;
 use crate::{
@@ -21,6 +22,9 @@ fn display(wayland: bool, x11: bool, normal: bool) -> Result<(), String> {
     } else {
         Err("Gauss needs a Wayland session for the keyboard or a desktop display for settings/preview.".into())
     }
+}
+fn candidate_row(enabled: bool, manual: bool, conversion: bool) -> bool {
+    conversion || (enabled && manual)
 }
 fn current(active: bool, start: u64, now: u64) -> bool {
     active && start == now
@@ -56,6 +60,29 @@ pub fn run(settings: bool) -> Result<(), String> {
 }
 pub fn preview() -> Result<(), String> {
     launch(false, true, false)
+}
+fn layer_size(width: f32, height: f32) -> (f32, f32) {
+    (width.min(920.), height.min(340.))
+}
+fn visible_key(raw: &str) -> String {
+    match raw {
+        "‌" => "ZWNJ".into(),
+        s if s.chars().count() == 1
+            && matches!(
+                s.chars().next(),
+                Some(
+                    '\u{300}'..='\u{36f}'
+                    | '\u{64b}'..='\u{65f}'
+                    | '\u{e31}'
+                    | '\u{e34}'..='\u{e3a}'
+                    | '\u{e47}'..='\u{e4e}',
+                )
+            ) =>
+        {
+            format!("◌{s}")
+        }
+        _ => raw.into(),
+    }
 }
 fn fit(mut opts: WindowOptions, x11: bool, width: f32, height: f32) -> WindowOptions {
     if x11 {
@@ -132,7 +159,10 @@ fn launch(settings: bool, preview: bool, x11: bool) -> Result<(), String> {
         })
         .detach();
         let mut opts = options(normal);
-        if let Some(display) = cx.primary_display() {
+        if let Some(display) = cx
+            .primary_display()
+            .or_else(|| cx.displays().into_iter().next())
+        {
             let bounds = display.bounds();
             opts = fit(
                 opts,
@@ -146,7 +176,11 @@ fn launch(settings: bool, preview: bool, x11: bool) -> Result<(), String> {
             return;
         }
         let opened = cx.open_window(opts, move |_, cx| {
-            cx.new(move |cx| Desktop::new(settings, preview, config, backend, cx))
+            cx.new(move |cx| {
+                let mut ui = Desktop::new(settings, preview, config, backend, cx);
+                ui.layer = !normal && !x11;
+                ui
+            })
         });
         cx.spawn(async move |cx| {
             if let Err(e) = opened.await {
@@ -177,6 +211,8 @@ struct Desktop {
     prefs: prefs::Prefs,
     tools: tools::Tools,
     pointer: Pointer,
+    layer: bool,
+    requested: Option<Size<Pixels>>,
     down: Option<(Instant, u64)>,
     trail: std::collections::VecDeque<Point<Pixels>>,
 }
@@ -209,10 +245,15 @@ impl Desktop {
             prefs: Default::default(),
             tools: Default::default(),
             pointer: Default::default(),
+            layer: false,
+            requested: None,
             down: None,
             trail: Default::default(),
         };
         ui.apply();
+        if ui.backend.is_some() {
+            dictionaries::watch(cx);
+        }
         if ui.backend.is_some() {
             if let Err(e) = ui.session.monitor_desktop() {
                 ui.status = e;
@@ -280,11 +321,26 @@ impl Desktop {
         }
         self.keyboard.configure_gestures(&self.config.gestures);
         self.keyboard.show_functions = self.config.show_functions;
-        self.keyboard.show_suggestions = self.config.show_suggestions && !self.session.restricted();
+
         self.sync_layout();
     }
+    fn sync_candidates(&mut self) {
+        let conversion = self.session.allows_static_conversion();
+        self.keyboard.show_suggestions = candidate_row(
+            self.config.show_suggestions,
+            self.session.allows_manual_profile(),
+            conversion,
+        );
+        self.keyboard.suggestions = if self.keyboard.show_suggestions {
+            self.session.candidates()
+        } else {
+            Vec::new()
+        };
+    }
     fn sync_layout(&mut self) {
+        self.sync_candidates();
         self.cancel();
+        self.keyboard.set_locale(self.session.language());
         let profile = self.session.profile();
         self.keyboard.function_keys = if profile.functions.is_empty() {
             Keyboard::default().function_keys
@@ -322,7 +378,7 @@ impl Desktop {
         self.status.clear();
         self.menu = false;
         self.picker = false;
-        self.keyboard.show_suggestions = self.config.show_suggestions && !self.session.restricted();
+
         self.sync_layout();
         Ok(true)
     }
@@ -346,11 +402,7 @@ impl Desktop {
             return Err("No active input method".into());
         }
         self.pending = e.preedit;
-        self.keyboard.suggestions = if self.pending.is_empty() || !self.keyboard.show_suggestions {
-            vec![]
-        } else {
-            self.session.suggest(&self.pending)
-        };
+        self.sync_candidates();
         Ok(())
     }
     fn send(&mut self, a: KeyAction) -> Result<(), String> {
@@ -372,7 +424,8 @@ impl Desktop {
             &mut self.sample,
             &mut self.pending,
         )?;
-        self.keyboard.suggestions = self.session.candidates();
+        self.keyboard.set_locale(self.session.language());
+        self.sync_candidates();
         Ok(())
     }
 }
@@ -471,6 +524,23 @@ impl Render for Desktop {
         ));
         let accent = self.config.theme.accent_rgb();
         let size = window.viewport_size();
+        if let Some(output) = window
+            .display(cx)
+            .or_else(|| cx.displays().into_iter().next())
+            .filter(|_| self.layer)
+        {
+            let bounds = output.bounds();
+            let (width, height) = layer_size(bounds.size.width.into(), bounds.size.height.into());
+            let wanted = gpui::size(px(width), px(height));
+            if width > 0. && height > 0. && self.requested != Some(wanted) {
+                self.requested = Some(wanted);
+                if wanted != size {
+                    self.cancel();
+                    window.set_exclusive_zone(wanted.height);
+                    window.resize(wanted);
+                }
+            }
+        }
         let mut root = div()
             .font_family(self.config.theme.font.clone())
             .opacity(if self.config.theme.contrast {
@@ -503,6 +573,7 @@ impl Render for Desktop {
         } else {
             format!("Gauss   /   {lang}")
         };
+        let rtl = crate::locale::lookup(self.session.language()).is_some_and(|locale| locale.rtl);
         let mut bar = div()
             .h(px(44.))
             .flex_shrink_0()
@@ -513,6 +584,7 @@ impl Render for Desktop {
             .text_size(px(if compact { 13. } else { 16. }))
             .child(
                 div()
+                    .when(rtl, |d| d.text_right())
                     .min_w(px(0.))
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -697,7 +769,13 @@ impl Render for Desktop {
             return root.child(self.tools_panel(dark, accent, cx));
         }
         if self.picker {
-            let mut choices = div().flex().flex_wrap().gap_2();
+            let mut choices = div()
+                .id("languages")
+                .flex_1()
+                .overflow_y_scroll()
+                .flex()
+                .flex_wrap()
+                .gap_2();
             for (i, code) in self.config.languages.iter().enumerate() {
                 let name = code.clone();
                 choices = choices.child(
@@ -724,6 +802,7 @@ impl Render for Desktop {
                         if let Err(e) = result {
                             s.status = e;
                         }
+                        s.sync_layout();
                         s.picker = false;
                         cx.notify();
                     })),
@@ -780,6 +859,11 @@ impl Render for Desktop {
                 mapped
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| cap_label(&key.label, self.session.is_korean(), shift))
+            };
+            let label = if key.suggestion {
+                label
+            } else {
+                visible_key(&label)
             };
             let label = if compact && !key.suggestion {
                 short_label(&label).into()
@@ -945,6 +1029,20 @@ mod tests {
         assert_eq!(b.size.height, gpui::px(300.));
     }
     #[test]
+    fn small_native_output_does_not_require_primary_display() {
+        let (w, h) = super::layer_size(360., 300.);
+        assert_eq!((w, h), (360., 300.));
+        assert_eq!(super::layer_size(300., 360.), (300., 340.));
+        assert_eq!(super::layer_size(1920., 1080.), (920., 340.));
+    }
+    #[test]
+    fn static_conversion_independent_of_general_predictions() {
+        assert!(super::candidate_row(false, false, true));
+        assert!(!super::candidate_row(true, false, false));
+        assert!(!super::candidate_row(false, true, false));
+        assert!(super::candidate_row(true, true, false));
+    }
+    #[test]
     fn keyboard_does_not_take_focus() {
         assert!(!options(false).focus);
         assert!(matches!(
@@ -964,6 +1062,12 @@ mod interaction {
     #[cfg(feature = "gui-tests")]
     use super::{Desktop, Modifiers, Settings, TestAppContext};
     #[test]
+    fn combining_labels_are_visible() {
+        assert_eq!(super::visible_key("ِ"), "◌ِ");
+        assert_eq!(super::visible_key("‌"), "ZWNJ");
+        assert_eq!(super::visible_key("ش"), "ش");
+    }
+    #[test]
     fn compact_labels_fit() {
         for key in ["Shift", "Layout", "Super", "Right", "Down", "Backspace"] {
             assert!(super::short_label(key).chars().count() <= 2);
@@ -976,6 +1080,64 @@ mod interaction {
         assert_eq!(cap_label("a", true, true), "ㅁ");
         assert_eq!(cap_label("t", false, true), "T");
         assert_eq!(cap_label("Enter", true, false), "Enter");
+    }
+    #[cfg(feature = "gui-tests")]
+    #[gpui::test]
+    fn phonetic_clicks(cx: &mut TestAppContext) {
+        for (id, keys, result) in [
+            ("ja", "nihon", "日本"),
+            ("pinyin", "nihao", "你好"),
+            ("chewing", "ㄋㄧㄏㄠ", "你好"),
+        ] {
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                Desktop::new(
+                    false,
+                    true,
+                    Settings {
+                        languages: vec![id.into()],
+                        show_suggestions: false,
+                        ..Default::default()
+                    },
+                    None,
+                    cx,
+                )
+            });
+            cx.run_until_parked();
+            for key in keys.chars() {
+                let name = match key {
+                    'n' => "gauss-n",
+                    'i' => "gauss-i",
+                    'h' => "gauss-h",
+                    'a' => "gauss-a",
+                    'o' => "gauss-o",
+                    'ㄋ' => "gauss-ㄋ",
+                    'ㄧ' => "gauss-ㄧ",
+                    'ㄏ' => "gauss-ㄏ",
+                    'ㄠ' => "gauss-ㄠ",
+                    _ => unreachable!(),
+                };
+                let at = cx
+                    .debug_bounds(name)
+                    .unwrap_or_else(|| panic!("missing {id} {name}"))
+                    .center();
+                cx.simulate_click(at, Modifiers::default());
+                cx.run_until_parked();
+                view.read_with(cx, |v, _| {
+                    assert!(v.sample.is_empty(), "{id} after {key}: {}", v.sample)
+                });
+            }
+            let at = cx
+                .debug_bounds(if id == "ja" {
+                    "gauss-日本"
+                } else {
+                    "gauss-你好"
+                })
+                .unwrap_or_else(|| panic!("missing candidate {id}"))
+                .center();
+            cx.simulate_click(at, Modifiers::default());
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| assert_eq!(v.sample, result));
+        }
     }
     #[cfg(feature = "gui-tests")]
     #[gpui::test]

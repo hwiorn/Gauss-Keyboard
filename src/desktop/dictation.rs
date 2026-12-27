@@ -39,6 +39,17 @@ fn show_interim(before: u64, now: u64, active: bool, allowed: bool) -> bool {
     matches_target(before, now, active, !allowed)
 }
 impl Dictation {
+    fn deliver(&mut self, target: Target, text: String, send: impl FnOnce(&str) -> bool) -> bool {
+        if self.capture != Some(target) || target.sensitive {
+            return false;
+        }
+        if !self.has_recovery() && send(&text) {
+            return true;
+        }
+        self.worker.defer(target, text);
+        self.deferred.get_or_insert((target, Instant::now()));
+        false
+    }
     pub(super) fn busy(&self) -> bool {
         self.capture.is_some()
     }
@@ -123,6 +134,9 @@ impl Desktop {
         Ok(())
     }
     pub(super) fn recover_voice(&mut self) -> Result<(), String> {
+        if self.voice.busy() {
+            return Err("Wait for speech to finish".into());
+        }
         self.poll()?;
         if !self.session.active() || !self.session.allows_local_voice() {
             return Err("Choose an unrestricted text field".into());
@@ -196,7 +210,7 @@ impl Desktop {
                     }
                 }
                 Update::Recording => {
-                    if v.stage != Some("Finishing") {
+                    if !matches!(v.stage, Some("Finishing" | "Recognizing")) {
                         v.stage = Some("Mic on · Speak")
                     }
                 }
@@ -217,20 +231,18 @@ impl Desktop {
                     break;
                 }
                 Update::Commit(target, text) => {
-                    let delivered = v.capture == Some(target)
-                        && matches_target(
+                    let delivered = v.deliver(target, text, |delta| {
+                        matches_target(
                             target.generation,
                             self.generation,
                             self.session.active(),
                             !self.session.allows_local_voice(),
-                        )
-                        && self
+                        ) && self
                             .backend
                             .as_mut()
-                            .is_some_and(|b| b.commit_for(target.generation, &text).is_ok());
-                    if !delivered {
-                        v.worker.defer(target, text);
-                        v.deferred.get_or_insert((target, Instant::now()));
+                            .is_some_and(|b| b.commit_for(target.generation, delta).is_ok())
+                    });
+                    if !delivered && v.has_recovery() {
                         self.status = "Speech held · 60s".into();
                     }
                 }
@@ -242,6 +254,34 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn delivery_failure_keeps_order_and_target() {
+        let field = Target {
+            id: 5,
+            generation: 5,
+            sensitive: false,
+        };
+        let mut voice = Dictation::default();
+        voice.capture = Some(field);
+        let mut attempts = 0;
+        for delta in ["한", "글", " 인식"] {
+            assert!(!voice.deliver(field, delta.to_string(), |_| {
+                attempts += 1;
+                attempts > 1
+            }));
+        }
+        assert_eq!(attempts, 1);
+        assert_eq!(voice.worker.recover(field).as_deref(), Some("한글 인식"));
+        assert!(!voice.deliver(
+            Target {
+                id: 6,
+                generation: 6,
+                sensitive: false
+            },
+            "other".into(),
+            |_| panic!()
+        ));
+    }
     #[test]
     fn setup_and_preview_never_record() {
         assert_eq!(operation(false, true, false, true, false), Command::Denied);

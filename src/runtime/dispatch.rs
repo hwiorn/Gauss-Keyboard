@@ -1,5 +1,6 @@
 use super::{Edit, Session};
 use crate::{backend::Backend, keyboard::Action};
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Default)]
 pub(super) struct Typing {
@@ -39,7 +40,9 @@ impl Field<'_> {
     fn replace(&mut self, before: &str, after: String) -> Result<(), String> {
         if !before.is_empty() {
             if let Some(b) = &mut self.backend {
-                b.delete_before(before)?;
+                b.replace_before(before, &after)?;
+                self.pending.clear();
+                return Ok(());
             } else if self.sample.ends_with(before) {
                 self.sample.truncate(self.sample.len() - before.len());
             } else {
@@ -70,6 +73,20 @@ impl Field<'_> {
 
 impl Session {
     pub fn candidates(&self) -> Vec<String> {
+        if self.allows_static_conversion() {
+            if let Some(ime) = &self.conversion {
+                let mut choices = ime.candidates();
+                if self.xim || self.headless {
+                    let pending = ime.preedit();
+                    choices.retain(|word| {
+                        word != ime.raw()
+                            && word != &pending
+                            && !word.chars().any(|c| c.is_ascii_alphanumeric())
+                    });
+                }
+                return choices;
+            }
+        }
         if self.restricted() || !self.settings.show_suggestions || self.profile.coding {
             return vec![];
         }
@@ -143,7 +160,7 @@ impl Session {
         match action {
             ShowLayouts => return Err("Layout picker is a desktop action".into()),
             Text(text) => {
-                for c in text.chars() {
+                for c in text.nfc() {
                     self.typing.glide.clear();
                     self.typing.undo = None;
                     if ordinary && c.is_whitespace() && !self.typing.latin.is_empty() {
@@ -151,11 +168,11 @@ impl Session {
                         if self.profile.autocorrect {
                             if let Some(word) = self.language.correct(&raw) {
                                 let after = format!("{word}{c}");
-                                if field
-                                    .backend
-                                    .as_ref()
-                                    .is_none_or(|b| b.word_before(1) == Some(&raw))
-                                {
+                                if field.backend.as_ref().is_none_or(|b| {
+                                    b.can_replace()
+                                        && !c.is_control()
+                                        && b.word_before(1) == Some(&raw)
+                                }) {
                                     field.replace(&raw, after.clone())?;
                                     self.typing.undo = Some((after, format!("{raw}{c}")));
                                     self.stamp.revision += 1;
@@ -167,7 +184,11 @@ impl Session {
                     }
                     let edit = self.push(c);
                     field.apply(edit)?;
-                    if ordinary && !self.korean && c.is_alphabetic() {
+                    if ordinary
+                        && !self.is_korean()
+                        && self.conversion.is_none()
+                        && c.is_alphabetic()
+                    {
                         self.typing.latin.push(c);
                     } else {
                         self.typing.latin.clear();
@@ -176,7 +197,7 @@ impl Session {
             }
             SwitchLanguage => {
                 self.typing = Typing::default();
-                field.apply(self.switch_language())?;
+                field.apply(self.switch_language()?)?;
             }
             Key(k) if k == "Backspace" => {
                 if !self.typing.glide.is_empty() {
@@ -192,7 +213,8 @@ impl Session {
                 self.typing.latin.pop();
                 field.apply(self.backspace())?;
             }
-            Glide(keys) if ordinary => {
+            Key(k) if k == "Space" => field.apply(self.push(' '))?,
+            Glide(keys) if ordinary && self.conversion.is_none() => {
                 let choices = self.language.swipe(&keys);
                 let best = choices.first().ok_or("No glide candidates")?.clone();
                 field.apply(self.commit())?;
@@ -202,6 +224,23 @@ impl Session {
                     undo: Some((best, String::new())),
                     ..Typing::default()
                 };
+            }
+            SelectSuggestion(word) if self.allows_static_conversion() => {
+                if !self.candidates().contains(&word) {
+                    return Err("Stale conversion".into());
+                }
+                let ime = self.conversion.as_mut().ok_or("No active composition")?;
+                let i = ime
+                    .candidates()
+                    .iter()
+                    .position(|w| w == &word)
+                    .ok_or("Stale conversion")?;
+                let commit = ime.select(i).ok_or("Stale conversion")?;
+                self.stamp.revision += 1;
+                field.apply(Edit {
+                    commit,
+                    ..Default::default()
+                })?;
             }
             SelectSuggestion(word) if ordinary => {
                 if !self.candidates().contains(&word) {

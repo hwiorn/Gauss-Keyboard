@@ -104,3 +104,24 @@ fn session_is_transportable() {
     fn check<T: Send + Sync>() {}
     check::<gauss_keyboard::x11_input::XimSession>();
 }
+
+#[test]
+fn unidentified_same_ic_update_revokes_pending_preedit() {
+    let mut h = XimHandler::default();
+    let mut w = Wire::default();
+    let mut a = client(101, InputStyle::PREEDIT_CALLBACKS);
+    h.handle_set_focus(&mut w, &mut a).unwrap();
+    let old = h.focus().unwrap();
+    h.preedit(&mut w, old, "한").unwrap();
+    h.handle_set_ic_values(&mut w, &mut a).unwrap();
+    assert!(h.focus().is_none());
+    assert!(matches!(
+        w.0.last(),
+        Some((101, Request::PreeditDone { .. }))
+    ));
+    assert!(!h.commit(&mut w, old, "late").unwrap());
+    assert_eq!(h.handle_reset_ic(&mut w, &mut a).unwrap(), "");
+    h.handle_set_focus(&mut w, &mut a).unwrap();
+    assert_ne!(h.focus(), Some(old));
+    assert!(!h.preedit(&mut w, old, "stale").unwrap());
+}

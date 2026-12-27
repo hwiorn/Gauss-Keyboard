@@ -1,0 +1,761 @@
+{
+  "coverage": "Character keywords/short names, dates, units, language and territory labels. Not a full dictionary.",
+  "format": "UTF-8 NFC lowercase word, TAB, positive u32 weight, LF; sorted by word.",
+  "generator": "python3 scripts/build-cldr-lexicons.py --cache DIR [--fetch | --check]",
+  "license": "Unicode-3.0",
+  "license_sha256": "b4c0ae8ef04f7059f96ce5bbe0467f9fe6f6d81bbe13517701dfeb961fb4d0b6",
+  "origin": "https://github.com/unicode-org/cldr-json/releases/tag/48.0.0",
+  "packs": {
+    "ar": {
+      "category_words": {
+        "annotations": 5523,
+        "dates": 61,
+        "localenames": 906,
+        "units": 270
+      },
+      "locale": "ar",
+      "sha256": "fb1ec4e84de30931eae7fa25e6fd71dae53ad07cb6a5a2464414d3dae4b06c63",
+      "source_locales": {
+        "annotations": "ar",
+        "dates": "ar",
+        "localenames": "ar",
+        "units": "ar"
+      },
+      "words": 6635
+    },
+    "az": {
+      "category_words": {
+        "annotations": 3929,
+        "dates": 50,
+        "localenames": 849,
+        "units": 234
+      },
+      "locale": "az",
+      "sha256": "1c636f4ba98db3678aff3d854355f2764d15c98f95b859da4b2fe5cee46811ee",
+      "source_locales": {
+        "annotations": "az",
+        "dates": "az",
+        "localenames": "az",
+        "units": "az"
+      },
+      "words": 4954
+    },
+    "be": {
+      "category_words": {
+        "annotations": 3793,
+        "dates": 63,
+        "localenames": 800,
+        "units": 613
+      },
+      "locale": "be",
+      "sha256": "4e4243bdf540da1c761a7ca2f5951620ace19639b5a2cb597e084169c334ae8b",
+      "source_locales": {
+        "annotations": "be",
+        "dates": "be",
+        "localenames": "be",
+        "units": "be"
+      },
+      "words": 5169
+    },
+    "bg": {
+      "category_words": {
+        "annotations": 3846,
+        "dates": 65,
+        "localenames": 901,
+        "units": 429
+      },
+      "locale": "bg",
+      "sha256": "f19b0fb810e643b1c669863694181951b6424fb731733636c1846329efdd83e0",
+      "source_locales": {
+        "annotations": "bg",
+        "dates": "bg",
+        "localenames": "bg",
+        "units": "bg"
+      },
+      "words": 5129
+    },
+    "bs": {
+      "category_words": {
+        "annotations": 3495,
+        "dates": 61,
+        "localenames": 895,
+        "units": 524
+      },
+      "locale": "bs",
+      "sha256": "d49c2522f2df0a01ea55c47bb9ec163119df283ccdb05ea7081caa619e400b1e",
+      "source_locales": {
+        "annotations": "bs",
+        "dates": "bs",
+        "localenames": "bs",
+        "units": "bs"
+      },
+      "words": 4887
+    },
+    "ca": {
+      "category_words": {
+        "annotations": 4178,
+        "dates": 57,
+        "localenames": 925,
+        "units": 353
+      },
+      "locale": "ca",
+      "sha256": "f53704781e124ef686c9c4c2fc1ea805e30e57fd4bdbe8370b2d16620e1c6e2c",
+      "source_locales": {
+        "annotations": "ca",
+        "dates": "ca",
+        "localenames": "ca",
+        "units": "ca"
+      },
+      "words": 5370
+    },
+    "chewing": {
+      "category_words": {
+        "annotations": 4618,
+        "dates": 69,
+        "localenames": 939,
+        "units": 206
+      },
+      "locale": "zh-Hant",
+      "sha256": "0ac59fbfee22eb73174e7a475c14622360a258f8571f5b072924712266617937",
+      "source_locales": {
+        "annotations": "zh-Hant",
+        "dates": "zh-Hant",
+        "localenames": "zh-Hant",
+        "units": "zh-Hant"
+      },
+      "words": 5797
+    },
+    "cs": {
+      "category_words": {
+        "annotations": 7297,
+        "dates": 64,
+        "localenames": 976,
+        "units": 618
+      },
+      "locale": "cs",
+      "sha256": "745eb2bef804d801e0eed229332ff28ebc542c227d59e05cbe4c422957cc37d7",
+      "source_locales": {
+        "annotations": "cs",
+        "dates": "cs",
+        "localenames": "cs",
+        "units": "cs"
+      },
+      "words": 8826
+    },
+    "da": {
+      "category_words": {
+        "annotations": 4070,
+        "dates": 52,
+        "localenames": 930,
+        "units": 291
+      },
+      "locale": "da",
+      "sha256": "e993074babf751fa1f8971007b3215141f7501d19d42d2ba19f90489edd86ad6",
+      "source_locales": {
+        "annotations": "da",
+        "dates": "da",
+        "localenames": "da",
+        "units": "da"
+      },
+      "words": 5259
+    },
+    "de": {
+      "category_words": {
+        "annotations": 4886,
+        "dates": 60,
+        "localenames": 1006,
+        "units": 293
+      },
+      "locale": "de",
+      "sha256": "adb7d52a279437647efa0fef0b6a82edc444f53ebbc22ef7330d62d24b3fa102",
+      "source_locales": {
+        "annotations": "de",
+        "dates": "de",
+        "localenames": "de",
+        "units": "de"
+      },
+      "words": 6183
+    },
+    "el": {
+      "category_words": {
+        "annotations": 4491,
+        "dates": 61,
+        "localenames": 908,
+        "units": 263
+      },
+      "locale": "el",
+      "sha256": "8870f768c62f5bfe5905d44b3fce08e7326bbcd795dfef41a430c719211bff95",
+      "source_locales": {
+        "annotations": "el",
+        "dates": "el",
+        "localenames": "el",
+        "units": "el"
+      },
+      "words": 5622
+    },
+    "en": {
+      "category_words": {
+        "annotations": 3939,
+        "dates": 50,
+        "localenames": 980,
+        "units": 342
+      },
+      "locale": "en",
+      "sha256": "a271913287309c62ae61f7f599cc9a89d6e3451168a189e3de6ce3206006f12e",
+      "source_locales": {
+        "annotations": "en",
+        "dates": "en",
+        "localenames": "en",
+        "units": "en"
+      },
+      "words": 5181
+    },
+    "en@dv": {
+      "category_words": {
+        "annotations": 3939,
+        "dates": 50,
+        "localenames": 980,
+        "units": 342
+      },
+      "locale": "en-US",
+      "sha256": "a271913287309c62ae61f7f599cc9a89d6e3451168a189e3de6ce3206006f12e",
+      "source_locales": {
+        "annotations": "en",
+        "dates": "en",
+        "localenames": "en",
+        "units": "en"
+      },
+      "words": 5181
+    },
+    "eo": {
+      "category_words": {
+        "annotations": 0,
+        "dates": 43,
+        "localenames": 766,
+        "units": 377
+      },
+      "locale": "eo",
+      "sha256": "45b6a29bb48b7ee57dbec615a0110e55df76d8e42716ceedd130713b5e710a7e",
+      "source_locales": {
+        "annotations": null,
+        "dates": "eo",
+        "localenames": "eo",
+        "units": "eo"
+      },
+      "words": 1173
+    },
+    "es": {
+      "category_words": {
+        "annotations": 3219,
+        "dates": 52,
+        "localenames": 909,
+        "units": 351
+      },
+      "locale": "es",
+      "sha256": "322fb294a3fb4b5337078ec4da97be033f6e972ec43b61884b8a752a827aeedb",
+      "source_locales": {
+        "annotations": "es",
+        "dates": "es",
+        "localenames": "es",
+        "units": "es"
+      },
+      "words": 4398
+    },
+    "fa": {
+      "category_words": {
+        "annotations": 3714,
+        "dates": 62,
+        "localenames": 907,
+        "units": 175
+      },
+      "locale": "fa",
+      "sha256": "8c1e640260d6d3820c8b6d1d1fc0eefb575c9948428bae6e395013f828dde540",
+      "source_locales": {
+        "annotations": "fa",
+        "dates": "fa",
+        "localenames": "fa",
+        "units": "fa"
+      },
+      "words": 4693
+    },
+    "fi": {
+      "category_words": {
+        "annotations": 4119,
+        "dates": 62,
+        "localenames": 962,
+        "units": 567
+      },
+      "locale": "fi",
+      "sha256": "b1c401bd427a36607f8793746ee339d553ebd43125d8cd04bfa0253ecae87333",
+      "source_locales": {
+        "annotations": "fi",
+        "dates": "fi",
+        "localenames": "fi",
+        "units": "fi"
+      },
+      "words": 5644
+    },
+    "fr": {
+      "category_words": {
+        "annotations": 4109,
+        "dates": 58,
+        "localenames": 990,
+        "units": 363
+      },
+      "locale": "fr",
+      "sha256": "ca61b856511332f4bd9451b72263ade6ed60342aa2508076b3a314f22b817abe",
+      "source_locales": {
+        "annotations": "fr",
+        "dates": "fr",
+        "localenames": "fr",
+        "units": "fr"
+      },
+      "words": 5380
+    },
+    "fr-ch": {
+      "category_words": {
+        "annotations": 4109,
+        "dates": 58,
+        "localenames": 991,
+        "units": 363
+      },
+      "locale": "fr-CH",
+      "sha256": "3afc9d58313a876fa96afc61fc7c04789dbd89a3b6d8052719cb5f241f1d29bf",
+      "source_locales": {
+        "annotations": "fr",
+        "dates": "fr-CH",
+        "localenames": "fr-CH",
+        "units": "fr-CH"
+      },
+      "words": 5381
+    },
+    "gd": {
+      "category_words": {
+        "annotations": 3470,
+        "dates": 59,
+        "localenames": 997,
+        "units": 428
+      },
+      "locale": "gd",
+      "sha256": "029f024f46282c6145bd5f6b694ca273206814f7a439b00fd7e70a0cfc1904b5",
+      "source_locales": {
+        "annotations": "gd",
+        "dates": "gd",
+        "localenames": "gd",
+        "units": "gd"
+      },
+      "words": 4832
+    },
+    "he": {
+      "category_words": {
+        "annotations": 3931,
+        "dates": 66,
+        "localenames": 941,
+        "units": 262
+      },
+      "locale": "he",
+      "sha256": "534e89be766cf311e2607e3a318b0be655c0e447c151821d8d92cbba2b9f879f",
+      "source_locales": {
+        "annotations": "he",
+        "dates": "he",
+        "localenames": "he",
+        "units": "he"
+      },
+      "words": 5045
+    },
+    "hr": {
+      "category_words": {
+        "annotations": 4128,
+        "dates": 59,
+        "localenames": 925,
+        "units": 534
+      },
+      "locale": "hr",
+      "sha256": "7e5f8f993a870a7d996e0ebd86b07fd5c1f0eac83804674ddae45488895c5269",
+      "source_locales": {
+        "annotations": "hr",
+        "dates": "hr",
+        "localenames": "hr",
+        "units": "hr"
+      },
+      "words": 5544
+    },
+    "hu": {
+      "category_words": {
+        "annotations": 4547,
+        "dates": 57,
+        "localenames": 913,
+        "units": 225
+      },
+      "locale": "hu",
+      "sha256": "8855c3c96987558522d25f7d43c52eeaeb1853b5f1e2bde497ed849985939e00",
+      "source_locales": {
+        "annotations": "hu",
+        "dates": "hu",
+        "localenames": "hu",
+        "units": "hu"
+      },
+      "words": 5659
+    },
+    "is": {
+      "category_words": {
+        "annotations": 3478,
+        "dates": 78,
+        "localenames": 907,
+        "units": 346
+      },
+      "locale": "is",
+      "sha256": "f6b1cf411999f2b4ca25c6853b23fdcec6865098124d3362f3bc3bef5276d609",
+      "source_locales": {
+        "annotations": "is",
+        "dates": "is",
+        "localenames": "is",
+        "units": "is"
+      },
+      "words": 4749
+    },
+    "it": {
+      "category_words": {
+        "annotations": 4812,
+        "dates": 55,
+        "localenames": 974,
+        "units": 301
+      },
+      "locale": "it",
+      "sha256": "d7a0753b67b9175156937af0b72816fc0137486bebe417017c04f7f1caae0952",
+      "source_locales": {
+        "annotations": "it",
+        "dates": "it",
+        "localenames": "it",
+        "units": "it"
+      },
+      "words": 5973
+    },
+    "ja": {
+      "category_words": {
+        "annotations": 4804,
+        "dates": 71,
+        "localenames": 972,
+        "units": 213
+      },
+      "locale": "ja",
+      "sha256": "7e940d104b3712c121939e5c23d0088847d98a5e07e60c7a19022b4020fdf0bb",
+      "source_locales": {
+        "annotations": "ja",
+        "dates": "ja",
+        "localenames": "ja",
+        "units": "ja"
+      },
+      "words": 6022
+    },
+    "ko": {
+      "category_words": {
+        "annotations": 4973,
+        "dates": 45,
+        "localenames": 884,
+        "units": 188
+      },
+      "locale": "ko",
+      "sha256": "2477d453573f724e0cedaae97071462a3a4f846f610ba17f0d79b4c7aea3859f",
+      "source_locales": {
+        "annotations": "ko",
+        "dates": "ko",
+        "localenames": "ko",
+        "units": "ko"
+      },
+      "words": 6003
+    },
+    "lt": {
+      "category_words": {
+        "annotations": 3996,
+        "dates": 74,
+        "localenames": 990,
+        "units": 661
+      },
+      "locale": "lt",
+      "sha256": "7f5fa0a7e4d310a13f58fad2a223e7fc873495abf341bad5051902ac0fc02b6e",
+      "source_locales": {
+        "annotations": "lt",
+        "dates": "lt",
+        "localenames": "lt",
+        "units": "lt"
+      },
+      "words": 5611
+    },
+    "lv": {
+      "category_words": {
+        "annotations": 3994,
+        "dates": 65,
+        "localenames": 916,
+        "units": 540
+      },
+      "locale": "lv",
+      "sha256": "e0009db3e21a3c8b38005c43d9e034110d4b58bfd27644c733fc8a4dfa788a5f",
+      "source_locales": {
+        "annotations": "lv",
+        "dates": "lv",
+        "localenames": "lv",
+        "units": "lv"
+      },
+      "words": 5431
+    },
+    "mk": {
+      "category_words": {
+        "annotations": 4248,
+        "dates": 60,
+        "localenames": 1000,
+        "units": 341
+      },
+      "locale": "mk",
+      "sha256": "1d6c998a0382a127ffb4922f6066e6762cc666528c3520d311bcbd1b29b5b320",
+      "source_locales": {
+        "annotations": "mk",
+        "dates": "mk",
+        "localenames": "mk",
+        "units": "mk"
+      },
+      "words": 5549
+    },
+    "nb": {
+      "category_words": {
+        "annotations": 4048,
+        "dates": 57,
+        "localenames": 997,
+        "units": 270
+      },
+      "locale": "nb",
+      "sha256": "fc4bf3cc3882226f8dbf0e252401efe860a1f42bb64df2937be8ba7260e1b8e7",
+      "source_locales": {
+        "annotations": "no",
+        "dates": "nb",
+        "localenames": "nb",
+        "units": "nb"
+      },
+      "words": 5286
+    },
+    "nl": {
+      "category_words": {
+        "annotations": 4584,
+        "dates": 57,
+        "localenames": 1007,
+        "units": 282
+      },
+      "locale": "nl",
+      "sha256": "3957485483301ac804bc106d2b873e8991e0e36129d5e130130120ed186c7253",
+      "source_locales": {
+        "annotations": "nl",
+        "dates": "nl",
+        "localenames": "nl",
+        "units": "nl"
+      },
+      "words": 5846
+    },
+    "pinyin": {
+      "category_words": {
+        "annotations": 5870,
+        "dates": 82,
+        "localenames": 881,
+        "units": 196
+      },
+      "locale": "zh-Hans",
+      "sha256": "f40d82c82251493e64c0cf60224c40862704ebd05c342c94c11127e6335f1cf5",
+      "source_locales": {
+        "annotations": "zh",
+        "dates": "zh-Hans",
+        "localenames": "zh-Hans",
+        "units": "zh-Hans"
+      },
+      "words": 6993
+    },
+    "pl": {
+      "category_words": {
+        "annotations": 5006,
+        "dates": 68,
+        "localenames": 1002,
+        "units": 663
+      },
+      "locale": "pl",
+      "sha256": "17db3b1bc2d2219b56138e26295ab77bf1120ba87d3dcb2d6cbed9b6011df232",
+      "source_locales": {
+        "annotations": "pl",
+        "dates": "pl",
+        "localenames": "pl",
+        "units": "pl"
+      },
+      "words": 6613
+    },
+    "pt": {
+      "category_words": {
+        "annotations": 4083,
+        "dates": 54,
+        "localenames": 902,
+        "units": 362
+      },
+      "locale": "pt",
+      "sha256": "0362985912bf34fb82d23a011f0fd9fd01e54c10193e46b2dd74b4b1329e7b86",
+      "source_locales": {
+        "annotations": "pt",
+        "dates": "pt",
+        "localenames": "pt",
+        "units": "pt"
+      },
+      "words": 5259
+    },
+    "ro": {
+      "category_words": {
+        "annotations": 4830,
+        "dates": 69,
+        "localenames": 905,
+        "units": 368
+      },
+      "locale": "ro",
+      "sha256": "3a9e26e47f3ed833b7ed22040c803b39470e079926fda6e892f4cbf4527872c7",
+      "source_locales": {
+        "annotations": "ro",
+        "dates": "ro",
+        "localenames": "ro",
+        "units": "ro"
+      },
+      "words": 6034
+    },
+    "ru": {
+      "category_words": {
+        "annotations": 5289,
+        "dates": 71,
+        "localenames": 896,
+        "units": 595
+      },
+      "locale": "ru",
+      "sha256": "3a2ba5720fbc7dacb1a5dcc3c0dd5329147d5a44653fb286227fa23407b5c744",
+      "source_locales": {
+        "annotations": "ru",
+        "dates": "ru",
+        "localenames": "ru",
+        "units": "ru"
+      },
+      "words": 6729
+    },
+    "sl": {
+      "category_words": {
+        "annotations": 4377,
+        "dates": 65,
+        "localenames": 896,
+        "units": 708
+      },
+      "locale": "sl",
+      "sha256": "e221e71749c29da31752b618099f56cf8644c91df5aa4cb65114870cfe970fa5",
+      "source_locales": {
+        "annotations": "sl",
+        "dates": "sl",
+        "localenames": "sl",
+        "units": "sl"
+      },
+      "words": 5932
+    },
+    "sr": {
+      "category_words": {
+        "annotations": 3811,
+        "dates": 66,
+        "localenames": 908,
+        "units": 484
+      },
+      "locale": "sr-Cyrl",
+      "sha256": "fdbe01d03c72800969d180a11c0928318a78fc9b8b96ce9304af04dad52db5cf",
+      "source_locales": {
+        "annotations": "sr",
+        "dates": "sr-Cyrl",
+        "localenames": "sr-Cyrl",
+        "units": "sr-Cyrl"
+      },
+      "words": 5175
+    },
+    "sv": {
+      "category_words": {
+        "annotations": 3701,
+        "dates": 56,
+        "localenames": 1011,
+        "units": 287
+      },
+      "locale": "sv",
+      "sha256": "ee7108b2bd5fe6bae4802bcab8366f685e88319fa8accf5a8365e8d824c63292",
+      "source_locales": {
+        "annotations": "sv",
+        "dates": "sv",
+        "localenames": "sv",
+        "units": "sv"
+      },
+      "words": 4979
+    },
+    "th": {
+      "category_words": {
+        "annotations": 4477,
+        "dates": 85,
+        "localenames": 886,
+        "units": 201
+      },
+      "locale": "th",
+      "sha256": "854a0ce66335144b02b682890dfe11c952584087cf8ed6279e32d846fe467ef8",
+      "source_locales": {
+        "annotations": "th",
+        "dates": "th",
+        "localenames": "th",
+        "units": "th"
+      },
+      "words": 5604
+    },
+    "tr": {
+      "category_words": {
+        "annotations": 4056,
+        "dates": 54,
+        "localenames": 983,
+        "units": 222
+      },
+      "locale": "tr",
+      "sha256": "283713f4678af46f9ef5113e46e70e32a713c9cdd13dbc1d21f692727d2a361b",
+      "source_locales": {
+        "annotations": "tr",
+        "dates": "tr",
+        "localenames": "tr",
+        "units": "tr"
+      },
+      "words": 5193
+    },
+    "uk": {
+      "category_words": {
+        "annotations": 5453,
+        "dates": 61,
+        "localenames": 915,
+        "units": 646
+      },
+      "locale": "uk",
+      "sha256": "397cc48a4d2b33e733038fc42073ca5c087fe1126d6252e6b08964fee834de1c",
+      "source_locales": {
+        "annotations": "uk",
+        "dates": "uk",
+        "localenames": "uk",
+        "units": "uk"
+      },
+      "words": 6974
+    }
+  },
+  "sources": {
+    "annotations": {
+      "sha256": "6ada74c15f05e8007fae6bc311e044a94729b1e1df4ab4873f53cf77b723e487",
+      "url": "https://registry.npmjs.org/cldr-annotations-full/-/cldr-annotations-full-48.0.0.tgz"
+    },
+    "dates": {
+      "sha256": "72fece9f1c86dc2a5e5ae71fdece65f0dc9907ce4371453b3033cb6ed0c2438b",
+      "url": "https://registry.npmjs.org/cldr-dates-full/-/cldr-dates-full-48.0.0.tgz"
+    },
+    "localenames": {
+      "sha256": "b79db910fe2ba45ef20ca2f34ee5c269920a232a43e9af47676b79dfa6c03ac7",
+      "url": "https://registry.npmjs.org/cldr-localenames-full/-/cldr-localenames-full-48.0.0.tgz"
+    },
+    "units": {
+      "sha256": "702cec5d8caa9c1c323188eab426262003f45d1a58fc7ad073be4c7128ee8137",
+      "url": "https://registry.npmjs.org/cldr-units-full/-/cldr-units-full-48.0.0.tgz"
+    }
+  },
+  "version": "48.0.0",
+  "weight": "Distinct CLDR concepts containing this word. A starter prior, not usage frequency."
+}

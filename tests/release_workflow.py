@@ -28,6 +28,12 @@ class ReleaseWorkflow(unittest.TestCase):
                         "tests/distribution_audit.py", "scripts/audit-distribution.py"):
             self.assertIn(command, str(build))
 
+    def test_lexicons_offline(self):
+        for name in ("cldr_lexicons", "zh_lex", "ja_lex_test", "common_lex"):
+            self.assertIn(f"tests/{name}.py", str(self.jobs["build"]))
+        self.assertIn("LEXICON_NOTICES", Path("packaging/gauss.spec").read_text())
+        self.assertIn("LEXICON_NOTICES", str(self.jobs["build"]))
+
     def test_release_policy(self):
         gate = self.jobs["build"]["steps"][1]["run"]
         for event, ref, version, ok in [
@@ -69,7 +75,7 @@ class ReleaseWorkflow(unittest.TestCase):
 
     def test_optional_tools(self):
         commands = "\n".join(s.get("run", "") for s in self.jobs["build"]["steps"])
-        self.assertIn("for tool in gauss-vad gauss-asr", commands)
+        self.assertLess(commands.index("for tool in gauss-vad gauss-asr"), commands.index("packaging/build.sh"))
         self.assertIn("cargo test --offline --locked", commands)
         self.assertIn("THIRD_PARTY_NOTICES", commands)
         self.assertNotIn("safetensors", commands)

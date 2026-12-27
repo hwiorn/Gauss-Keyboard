@@ -30,7 +30,12 @@ class Update(unittest.TestCase):
                      "vendor/gpui_platform_linux/LICENSE-APACHE",
                      "vendor/gpui_platform_linux/NOTICE-GAUSS"):
             shutil.copy(path, self.archive)
+        (self.archive / "LEXICON_NOTICES").write_bytes(b"test only\xf7\xf7\n")
+        for name in ("gauss-asr", "gauss-vad"):
+            (self.archive / name).write_bytes(b"fixture runner")
+            (self.archive / (name + ".NOTICES")).write_bytes(b"fixture notice")
         self.binary("1.0.0")
+        self.trust_fixture()
         subprocess.run([self.archive / "install.sh"], check=True)
         self.path = self.home / ".local/bin/gauss-update"
         self.data = self.path.resolve().parent
@@ -48,6 +53,9 @@ class Update(unittest.TestCase):
         self.verifier.chmod(0o755)
         self.assertEqual(self.main.__globals__.get("GH"), "/usr/bin/gh")
         self.main.__globals__["GH"] = str(self.verifier)
+
+    def trust_fixture(self):
+        os.environ["GAUSS_VERIFIED_SHA256"] = hashlib.sha256((self.archive / "gauss-keyboard").read_bytes()).hexdigest()
 
     def binary(self, version):
         path = self.archive / "gauss-keyboard"
@@ -75,6 +83,7 @@ class Update(unittest.TestCase):
 
     def test_portable_ignores_override(self):
         subprocess.run([self.archive / "uninstall.sh"], check=True)
+        self.trust_fixture()
         os.environ["GAUSS_BINARY"] = "/bin/false"
         subprocess.run([self.archive / "install.sh"], check=True)
         self.assertEqual((self.data / "gauss-keyboard").read_bytes(),
@@ -101,6 +110,7 @@ class Update(unittest.TestCase):
                     "--deny-self-hosted-runners", "--bundle"):
             self.assertIn(arg, args)
         self.assertEqual(self.main(["check"]), "current")
+        self.assertEqual((self.data / "LEXICON_NOTICES").read_bytes(), b"test only\xf7\xf7\n")
         subprocess.run([self.archive / "uninstall.sh"], check=True)
         self.assertFalse(self.path.is_symlink())
 
@@ -123,6 +133,47 @@ class Update(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.main(["install", self.tag, "--confirm"])
         self.assertIn("1.0.0", (self.data / "gauss-keyboard").read_text())
+
+    def test_first_install_must_authenticate(self):
+        subprocess.run([self.archive / "uninstall.sh"], check=True)
+        marker = self.home / "invoked"
+        (self.archive / "gauss-keyboard").write_text(f"#!/bin/sh\ntouch {marker}\n")
+        for digest in ("", "0" * 64):
+            result = subprocess.run([self.archive / "install.sh"],
+                                    env=dict(os.environ, GAUSS_VERIFIED_SHA256=digest))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(marker.exists())
+        bootstrap = runpy.run_path("packaging/gauss-update")["main"]
+        bootstrap.__globals__.update(fetch=self.fetch, GH=str(self.verifier))
+        trusted = self.verifier.read_text()
+        self.verifier.write_text("#!/bin/sh\nexit 1\n")
+        installer = self.archive / "install.sh"
+        installer.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        self.binary("1.1.0")
+        self.package()
+        with self.assertRaises(subprocess.CalledProcessError):
+            bootstrap(["bootstrap", self.tag, "--confirm"])
+        self.assertFalse(marker.exists())
+        self.verifier.write_text(trusted)
+        shutil.copy("scripts/install.sh", installer)
+        self.package()
+        with self.assertRaises(ValueError):
+            bootstrap(["bootstrap", "v1.0.0", "--confirm"])
+        self.assertEqual(bootstrap(["bootstrap", self.tag, "--confirm"]), "installed v1.1.0")
+        for name in ("gauss-vad", "gauss-asr"):
+            self.assertTrue(os.access(self.data / name, os.X_OK))
+            self.assertEqual((self.data / (name + ".NOTICES")).read_bytes(), b"fixture notice")
+
+    def test_interruption_at_exchange(self):
+        self.trust_fixture()
+        # Simulate process exit immediately after activation, before cleanup.
+        installer = self.archive / "install.sh"
+        installer.write_text(installer.read_text().replace("trap - EXIT", "trap - EXIT\nexit 77"))
+        result = subprocess.run([installer, "--upgrade"])
+        self.assertEqual(result.returncode, 77)
+        self.assertIn("1.1.0", (self.data / "gauss-keyboard").read_text())
+        old, = self.data.parent.glob("standalone.new.*/gauss-keyboard")
+        self.assertIn("1.0.0", old.read_text())
 
     def test_unsafe_archive(self):
         for name in ("../oops", "/oops", "gauss-keyboard", "extra", "link"):

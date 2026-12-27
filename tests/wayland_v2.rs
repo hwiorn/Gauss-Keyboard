@@ -279,3 +279,40 @@ fn capabilities_name_protocol_limitations() {
     assert!(b.capability_notice().contains("v2"));
     assert!(b.capability_notice().contains("shortcuts"));
 }
+
+#[test]
+fn atomic_replace_validates_before_delete_and_rejects_focus_switch() {
+    let (mut s, mut b, m) = Harness::start();
+    m.activate();
+    m.content_type(ContentHint::empty(), ContentPurpose::Normal);
+    m.surrounding_text("x 한글".into(), 8, 8);
+    m.done();
+    s.dispatch();
+    b.poll().unwrap();
+    assert!(b.can_replace());
+    for invalid in ["\0", "\n", &"x".repeat(2001)] {
+        assert!(b.replace_before("한글", invalid).is_err());
+    }
+    assert!(b.replace_before("other", "text").is_err());
+    assert!(s.edits().is_empty());
+    b.replace_before("한글", "교정").unwrap();
+    assert!(matches!(&s.edits()[..], [
+        Edit::DeleteSurroundingText { before_length: 6, after_length: 0 },
+        Edit::CommitString { text },
+        Edit::Commit { serial: 1 }
+    ] if text == "교정"));
+    assert!(b.replace_before("한글", "repeat").is_err());
+    m.surrounding_text("word".into(), 4, 4);
+    m.done();
+    s.dispatch();
+    b.poll().unwrap();
+    m.deactivate();
+    m.done();
+    m.activate();
+    m.content_type(ContentHint::empty(), ContentPurpose::Normal);
+    m.surrounding_text("word".into(), 4, 4);
+    m.done();
+    s.dispatch();
+    assert!(b.replace_before("word", "late").is_err());
+    assert!(s.edits().is_empty());
+}

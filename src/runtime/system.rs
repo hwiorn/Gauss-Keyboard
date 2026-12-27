@@ -44,7 +44,7 @@ fn attached(seat: &str) -> Option<bool> {
     Some(false)
 }
 
-fn probe() -> Option<bool> {
+fn probe(session_seen: &mut bool) -> Option<bool> {
     let result = Command::new("/usr/bin/loginctl")
         .args([
             "show-session",
@@ -64,6 +64,7 @@ fn probe() -> Option<bool> {
     if !result.status.success() {
         return None;
     }
+    *session_seen = true;
     let seat = active_seat(std::str::from_utf8(&result.stdout).ok()?)?;
     // Unknown hardware should not disable the only available keyboard.
     Some(attached(seat).unwrap_or(false))
@@ -73,6 +74,7 @@ fn probe() -> Option<bool> {
 struct State {
     sampled: Instant,
     keyboard: Option<bool>,
+    headless: bool,
 }
 pub(super) struct Monitor(Arc<Mutex<State>>);
 
@@ -81,22 +83,33 @@ impl Monitor {
         let current = Arc::new(Mutex::new(State {
             sampled: Instant::now(),
             keyboard: None,
+            headless: false,
         }));
         let weak = Arc::downgrade(&current);
         std::thread::Builder::new()
             .name("gauss-seat".into())
             .spawn(move || {
+                let mut session_seen = false;
                 while let Some(state) = weak.upgrade() {
                     let sampled = Instant::now();
-                    let keyboard = probe();
+                    let keyboard = probe(&mut session_seen);
                     let Ok(mut slot) = state.lock() else { break };
-                    *slot = State { sampled, keyboard };
+                    *slot = State {
+                        sampled,
+                        keyboard,
+                        headless: !session_seen,
+                    };
                     drop(slot);
                     std::thread::sleep(Duration::from_millis(600));
                 }
             })
             .map_err(|e| format!("Session monitoring: {e}"))?;
         Ok(Self(current))
+    }
+    pub(super) fn headless(&self) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|state| state.headless && state.sampled.elapsed() <= Duration::from_secs(2))
     }
     fn poll(&self) -> Option<bool> {
         let state = *self.0.lock().ok()?;
@@ -166,9 +179,22 @@ impl Session {
             app.as_deref(),
             backend.terminal(),
         );
+        let headless = self.monitor.as_ref().is_some_and(Monitor::headless);
+        let isolation_changed = self.headless != headless;
+        if isolation_changed {
+            if let Some(ime) = &mut self.conversion {
+                ime.reset();
+            }
+            self.stamp.focus += 1;
+            self.headless = headless;
+        }
+        self.xim = self.active() && backend.is_xim();
         self.flush_deferred();
-        self.refresh_correction();
-        changed
+        // Failed optional files are retried on profile/locale changes, not at display cadence.
+        if !self.correction_failed || self.correction_choice().is_none() {
+            self.refresh_correction();
+        }
+        changed || isolation_changed
     }
 
     pub(super) fn update_desktop(
@@ -213,30 +239,88 @@ impl Session {
     }
 
     pub fn language(&self) -> &str {
-        if self.korean {
-            "ko"
-        } else {
-            self.non_korean.as_str()
+        &self.locale
+    }
+    pub fn is_rtl(&self) -> bool {
+        crate::locale::lookup(&self.locale).is_some_and(|l| l.rtl)
+    }
+    pub fn reload_dictionary(&mut self) -> Result<(), String> {
+        let id = self.locale.clone();
+        let engine = crate::language::LanguageEngine::for_locale(&id).map_err(|e| e.to_string())?;
+        self.install_dictionary(&id, engine)
+    }
+    pub fn install_dictionary(
+        &mut self,
+        code: &str,
+        engine: crate::language::LanguageEngine,
+    ) -> Result<(), String> {
+        self.install_dictionary_at(code, self.dictionary_epoch, engine)
+    }
+    pub fn dictionary_epoch(&self) -> u64 {
+        self.dictionary_epoch
+    }
+    pub fn install_dictionary_at(
+        &mut self,
+        code: &str,
+        epoch: u64,
+        mut engine: crate::language::LanguageEngine,
+    ) -> Result<(), String> {
+        if code != self.locale || epoch != self.dictionary_epoch {
+            return Err("Dictionary no longer active".into());
         }
+        self.dictionary_epoch += 1;
+        engine.take_personal_from(&mut self.language);
+        self.language = engine;
+        self.correction_key = None;
+        self.typing = Default::default();
+        self.stamp.focus += 1;
+        self.refresh_correction();
+        Ok(())
     }
     pub fn set_language(&mut self, code: &str) -> Result<Edit, String> {
-        if !self.settings.languages.iter().any(|v| v == code) {
+        if !self.settings.languages.iter().any(|v| v == code)
+            || crate::locale::lookup(code).is_none()
+        {
             return Err("Language is not enabled".into());
         }
+        self.change_language(code)
+    }
+    pub(super) fn change_language(&mut self, code: &str) -> Result<Edit, String> {
         if self.language() == code {
             return Ok(Edit::default());
         }
-        self.previous_language = self.language().into();
+        let engine =
+            crate::language::LanguageEngine::for_locale(code).map_err(|e| e.to_string())?;
         let edit = self.commit();
-        self.typing = Default::default();
-        self.korean = code == "ko";
-        if !self.korean {
-            self.non_korean = code.into();
-        }
-        self.refresh_correction();
+        self.activate(code, engine);
         Ok(edit)
     }
-    pub(super) fn switch_language(&mut self) -> Edit {
+    pub(super) fn activate(&mut self, code: &str, engine: crate::language::LanguageEngine) {
+        self.dictionary_epoch += 1;
+        self.writer.take();
+        if self.personal_path.is_none() {
+            let mut overlay = crate::language::LanguageEngine::empty();
+            overlay.take_personal_from(&mut self.language);
+            self.learned.insert(self.locale.clone(), overlay);
+        }
+        self.previous_language = std::mem::replace(&mut self.locale, code.into());
+        self.deferred.clear();
+        self.conversion = crate::conversion::Composer::new(code);
+        self.composer = crate::layouts::LayoutComposer::new(self.layout);
+        self.language = engine;
+        if let Some(path) = self.personal_path.clone() {
+            if let Err(e) = self.enable_personal_at(path) {
+                eprintln!("Personal storage unavailable: {e}");
+            }
+        } else if let Some(mut overlay) = self.learned.remove(code) {
+            self.language.take_personal_from(&mut overlay);
+        }
+        self.correction_key = None;
+        self.typing = Default::default();
+        self.stamp.focus += 1;
+        self.refresh_correction();
+    }
+    pub(super) fn switch_language(&mut self) -> Result<Edit, String> {
         let Some(next) = self
             .settings
             .languages
@@ -250,10 +334,9 @@ impl Session {
             })
             .cloned()
         else {
-            return Edit::default();
+            return Ok(Edit::default());
         };
         self.set_language(&next)
-            .expect("selected from enabled languages")
     }
 }
 
@@ -268,10 +351,16 @@ impl Session {
     }
 
     #[cfg(test)]
+    pub(super) fn mark_headless(&mut self) {
+        self.headless = true;
+        self.monitor.as_ref().unwrap().0.lock().unwrap().headless = true;
+    }
+    #[cfg(test)]
     pub(super) fn set_test_sensor(&mut self, keyboard: Option<bool>) {
         self.monitor = Some(Monitor(Arc::new(Mutex::new(State {
             sampled: Instant::now(),
             keyboard,
+            headless: false,
         }))));
     }
 }

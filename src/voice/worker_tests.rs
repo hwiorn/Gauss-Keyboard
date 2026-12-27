@@ -26,7 +26,7 @@ fn recovery_and_privacy() {
     };
     assert!(w.start(secret).is_err());
     w.defer(FIELD, "one".into());
-    w.defer(FIELD, "two".into());
+    w.defer(FIELD, " two".into());
     assert!(w.recover(secret).is_none());
     assert!(w
         .recover(Target {
@@ -177,7 +177,8 @@ fn stable_only_and_scoped_preview() {
         generation: 3,
         ..FIELD
     };
-    let send = |e| live::publish(FIELD, &c, &tx, e);
+    let mut boundary = live::Boundary::new("en");
+    let mut send = |e| live::publish(&mut boundary, FIELD, &c, &tx, e);
     send(In::Ready {}).unwrap();
     assert_eq!(w.poll(), Some(Update::Recording));
     send(In::Partial {
@@ -269,4 +270,108 @@ fn release_idle_keeps_pending_recovery() {
     w.release_idle();
     assert!(!Arc::ptr_eq(&old, &w.live_cache));
     assert_eq!(w.recover(FIELD).as_deref(), Some("pending"));
+}
+
+#[test]
+fn live_short_capture_does_not_revert_to_recording() {
+    let (tx, rx) = mpsc::channel();
+    let mut worker = Worker::default();
+    worker.active = Some((Arc::new(Control::default()), rx));
+    tx.send(Update::Loading).unwrap();
+    tx.send(Update::Recognizing).unwrap();
+    tx.send(Update::Recording).unwrap();
+    tx.send(Update::Done).unwrap();
+    assert_eq!(
+        wait(&mut worker),
+        vec![Update::Loading, Update::Recognizing, Update::Done]
+    );
+}
+
+#[test]
+fn live_commits_space_words_only_across_nonempty_utterances() {
+    use super::super::stream::Update as In;
+    let (tx, rx) = mpsc::channel();
+    let c = Control::default();
+    let mut boundary = live::Boundary::new("en");
+    for (utterance, delta) in [
+        (0, "mater"),
+        (0, "ials"),
+        (1, ""),
+        (2, "stud"),
+        (2, "ents"),
+        (3, ","),
+        (4, " with"),
+        (5, "others"),
+        (6, "."),
+    ] {
+        live::publish(
+            &mut boundary,
+            FIELD,
+            &c,
+            &tx,
+            In::Final {
+                samples: 1,
+                utterance,
+                delta: delta.into(),
+                preview: String::new(),
+            },
+        )
+        .unwrap();
+    }
+    let mut result = String::new();
+    for e in rx.try_iter() {
+        let Update::Commit(t, s) = e else {
+            panic!("unexpected event")
+        };
+        assert_eq!(t, FIELD);
+        result.push_str(&s);
+    }
+    assert_eq!(result, "materials students, with others.");
+}
+
+#[test]
+fn live_spacing_is_script_aware_and_new_per_session() {
+    for (lang, first, next, expected) in [
+        ("ja", "初め", "まして", "まして"),
+        ("zh", "你", "好", "好"),
+        ("ko", "안녕", "세계", " 세계"),
+        ("en", "hello.", "World", " World"),
+        ("en", "part-", "time", "time"),
+        ("en", "hello ", "world", "world"),
+        ("en", "people", "'s", "'s"),
+    ] {
+        let mut boundary = live::Boundary::new(lang);
+        assert_eq!(boundary.append(8, first.into()), first);
+        assert_eq!(boundary.append(9, next.into()), expected);
+    }
+}
+
+#[test]
+fn deferred_deltas_retain_boundaries_exactly() {
+    let mut w = Worker::default();
+    for delta in ["mater", "ials", " students", ",", " 한", "글"] {
+        w.defer(FIELD, delta.into());
+    }
+    assert_eq!(
+        w.recover(FIELD).as_deref(),
+        Some("materials students, 한글")
+    );
+}
+
+#[test]
+fn microphone_needs_both_executable_helpers() {
+    let d = tempfile::tempdir().unwrap();
+    let exe = d.path().join("gauss-keyboard");
+    let asr = exe.with_file_name("gauss-asr");
+    let vad = exe.with_file_name("gauss-vad");
+    assert!(sidecars(&exe).is_err());
+    std::fs::copy("/usr/bin/true", &asr).unwrap();
+    assert!(sidecars(&exe).is_err());
+    std::fs::copy("/usr/bin/true", &vad).unwrap();
+    assert!(sidecars(&exe).is_ok());
+    std::fs::set_permissions(&vad, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(sidecars(&exe).is_err());
+    std::fs::remove_file(vad.clone()).unwrap();
+    std::os::unix::fs::symlink(&asr, &vad).unwrap();
+    assert!(sidecars(&exe).is_err());
 }

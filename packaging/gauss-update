@@ -16,7 +16,8 @@ import urllib.request
 GH = "/usr/bin/gh"
 REPO = "hwiorn/Gauss-Keyboard"
 RECEIPT = ("gauss-keyboard", "LICENSE", "THIRD_PARTY_NOTICES", "LICENSE-APACHE",
-           "NOTICE-GAUSS", "channel", "gauss-kde", "gauss-update")
+           "NOTICE-GAUSS", "channel", "gauss-kde", "LEXICON_NOTICES", "gauss-update",
+           "gauss-asr", "gauss-asr.NOTICES", "gauss-vad", "gauss-vad.NOTICES")
 DESKTOP = "io.github.hwiorn.GaussKeyboard.desktop"
 ARCHIVE = (set(RECEIPT) - {"channel"}) | {"install.sh", "uninstall.sh", DESKTOP}
 MIB = 1024 ** 2
@@ -101,7 +102,7 @@ def unpack(blob, directory):
     require(not pending, "incomplete archive")
 
 
-def install(release):
+def install(release, bootstrap):
     arch = platform.machine()
     require(arch in ("x86_64", "aarch64"), "unsupported architecture")
     tag = release["tag_name"]
@@ -121,15 +122,26 @@ def install(release):
                             "GH_PROMPT_DISABLED": "1"}, stdout=subprocess.DEVNULL)
         unpack(blob, root)
         require(version(root / "gauss-keyboard") == tag, "version mismatch")
-        subprocess.run([root / "install.sh", "--upgrade"], check=True, cwd=root,
-                       env={"HOME": str(Path.home()), "PATH": "/usr/bin:/bin"})
+        args = [] if bootstrap else ["--upgrade"]
+        with (root / "gauss-keyboard").open("rb") as executable:
+            expected = hashlib.file_digest(executable, "sha256").hexdigest()
+        subprocess.run([root / "install.sh", *args], check=True, cwd=root,
+                       env={"HOME": str(Path.home()), "PATH": "/usr/bin:/bin",
+                            "GAUSS_VERIFIED_SHA256": expected})
 
 
 def main(args):
     checking = args == ["check"]
-    require(checking or (len(args) == 3 and args[0] == "install" and args[2] == "--confirm"),
-            "usage: gauss-update check | gauss-update install vX.Y.Z --confirm")
-    current = stable(installed_version())
+    require(checking or (len(args) == 3 and args[0] in ("install", "bootstrap") and args[2] == "--confirm"),
+            "usage: gauss-update check | gauss-update {bootstrap|install} vX.Y.Z --confirm")
+    bootstrap = args[0] == "bootstrap"
+    if bootstrap:
+        prefix = Path.home() / ".local"
+        for item in ("share/gauss-keyboard/standalone", "bin/gauss-keyboard", "bin/gauss-update", "bin/gauss-kde"):
+            path = prefix / item
+            require(not path.exists() and not path.is_symlink(), "existing installation")
+        stable(args[1])
+    current = (0, 0, 0) if bootstrap else stable(installed_version())
     release = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases/latest", 2 * MIB))
     require(release["draft"] is False and release["prerelease"] is False, "not a stable release")
     tag = release["tag_name"]
@@ -137,7 +149,7 @@ def main(args):
     if checking:
         return f"available {tag}" if newer else "current"
     require(newer and tag == args[1], "release changed or not newer")
-    install(release)
+    install(release, bootstrap)
     return f"installed {tag}"
 
 

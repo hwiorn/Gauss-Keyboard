@@ -30,10 +30,25 @@ name=gauss-keyboard-linux-$arch
 mkdir "$stage/portable"
 cp "$binary" "$stage/portable/gauss-keyboard"
 cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES scripts/install.sh scripts/uninstall.sh packaging/gauss-kde packaging/gauss-update "packaging/$desktop" "$stage/portable/"
+python3 -I packaging/lexicon-notices.py > "$stage/portable/LEXICON_NOTICES"
+if [[ "${GAUSS_REQUIRE_GUI:-0}" == 1 ]]; then
+    for tool in gauss-asr gauss-vad; do
+        source="tools/$tool/target/release/$tool"
+        if [[ "$tool" == gauss-asr ]]; then source="${GAUSS_ASR_BINARY:-$source}"
+        else source="${GAUSS_VAD_BINARY:-$source}"; fi
+        [[ -x "$source" && -s "tools/$tool/THIRD_PARTY_NOTICES" ]]
+        install -m 755 "$source" "$stage/portable/$tool"
+        install -m 644 "tools/$tool/THIRD_PARTY_NOTICES" "$stage/portable/$tool.NOTICES"
+    done
+fi
 tar -czf "$out/$name.tar.gz" -C "$stage/portable" .
+(( $(stat -c %s "$out/$name.tar.gz") <= 200 * 1024 * 1024 ))
+(( $(du -sb "$stage/portable" | cut -f1) <= 512 * 1024 * 1024 ))
 deb="$stage/deb"
 install -Dm755 "$binary" "$deb/usr/bin/gauss-keyboard"
 install -Dm644 LICENSE "$deb/usr/share/doc/gauss-keyboard/copyright"
+install -m644 "$stage/portable/LEXICON_NOTICES" "$deb/usr/share/doc/gauss-keyboard/"
+echo "Embedded data: see LEXICON_NOTICES for licenses, credits and source hashes." >> "$deb/usr/share/doc/gauss-keyboard/copyright"
 cat packaging/THIRD_PARTY_NOTICES >> "$deb/usr/share/doc/gauss-keyboard/copyright"
 install -m644 vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} "$deb/usr/share/doc/gauss-keyboard/"
 mkdir -p "$deb/DEBIAN" "$stage/debian"
@@ -60,7 +75,7 @@ artifacts=("$name.tar.gz" "$name.deb")
 if [[ "$formats" == all ]]; then
     mkdir -p "$stage/SOURCES"
     cp "$binary" "$stage/SOURCES/gauss-keyboard"
-    cp packaging/gauss-kde "$stage/SOURCES/"
+    cp "$stage/portable/LEXICON_NOTICES" packaging/gauss-kde "$stage/SOURCES/"
     cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES "packaging/$desktop" "$stage/SOURCES/"
     rpmbuild -bb --define "gauss_gui $gui" --define "_topdir $stage" --define "gauss_version $version" packaging/gauss.spec
     cp "$stage/RPMS/$arch/gauss-keyboard-$version-1.$arch.rpm" "$out/$name.rpm"

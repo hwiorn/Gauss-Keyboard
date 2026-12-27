@@ -54,13 +54,17 @@ pub struct Key {
 const MODS: [&str; 4] = ["Ctrl", "Shift", "Alt", "Super"];
 const LETTERS: &str = "qwertyuiopasdfghjklzxcvbnm";
 const SYMBOLS: &str = "1234567890@#$%&-+()!?/;:,.";
+const CODE: &str = r##"[]{}<>=_~^*|\`'"’‘“”«»€£¥…"##;
 fn symbol(key: &str) -> Option<char> {
+    mapped_symbol(key, SYMBOLS)
+}
+fn mapped_symbol(key: &str, plane: &str) -> Option<char> {
     if key.len() != 1 {
         return None;
     }
     LETTERS
         .find(&key.to_ascii_lowercase())
-        .and_then(|index| SYMBOLS.chars().nth(index))
+        .and_then(|index| plane.chars().nth(index))
 }
 
 fn is_named(key: &str) -> bool {
@@ -156,12 +160,15 @@ pub struct Keyboard {
     pub trackpad: bool,
     panels: [Panel; 2],
     custom: Vec<LayoutKey>,
+    locale: Option<&'static crate::locale::Locale>,
+    extra_page: usize,
     calibration: touch::Calibration,
     flick_map: BTreeMap<String, String>,
     held: BTreeSet<String>,
     once: BTreeSet<String>,
     locked: BTreeSet<String>,
     symbols: bool,
+    code: bool,
     preview: usize,
 }
 
@@ -187,18 +194,55 @@ impl Default for Keyboard {
                 Panel::new(0.57, 0.28, 0.43, 0.72),
             ],
             custom: vec![],
+            locale: None,
+            extra_page: 0,
             calibration: Default::default(),
             flick_map: Default::default(),
             held: BTreeSet::new(),
             once: BTreeSet::new(),
             locked: BTreeSet::new(),
             symbols: false,
+            code: false,
             preview: 0,
         }
     }
 }
 
 impl Keyboard {
+    pub fn set_locale(&mut self, id: &str) -> bool {
+        let Some(next) = crate::locale::lookup(id) else {
+            return false;
+        };
+        if self.locale.map(|l| l.id) != Some(id) {
+            self.reset_input();
+            self.extra_page = 0;
+            self.locale = Some(next);
+        }
+        true
+    }
+    fn extra_letters(&self) -> &'static str {
+        match self.locale {
+            Some(l) if l.id=="chewing"=>"ㄅㄉˇˋㄓˊ˙ㄚㄞㄢㄦㄝㄡㄤㄥ",
+            Some(l) if l.id=="ja"=>"あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんぁぃぅぇぉっゃゅょーがぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ",
+            Some(l)=>l.extras(),
+            None=>""
+        }
+    }
+    fn native_key(&self, key: char) -> char {
+        let Some(l) = self.locale else { return key };
+        if l.id == "chewing" {
+            return LETTERS
+                .find(key)
+                .and_then(|i| {
+                    "ㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣㄇㄋㄎㄑㄕㄘㄨㄜㄠㄈㄌㄏㄒㄖㄙㄩ"
+                        .chars()
+                        .nth(i)
+                })
+                .unwrap_or(key);
+        }
+        l.key(key, self.active("Shift")).unwrap_or(key)
+    }
+
     pub fn configure_gestures(&mut self, settings: &BTreeMap<String, String>) {
         self.space_gesture = match settings.get("space").map(String::as_str) {
             Some("language") => SpaceGesture::Language,
@@ -302,20 +346,58 @@ impl Keyboard {
                 rows.push(row.iter().map(|(_, item)| item.tap.clone()).collect());
             }
         } else {
+            if self.symbols {
+                let local = match self.locale.map(|l| l.id) {
+                    Some("ar") => "١٢٣٤٥٦٧٨٩٠",
+                    Some("fa") => "۱۲۳۴۵۶۷۸۹۰",
+                    Some("th") if self.code => "ฯ๎฿",
+                    Some("th") => "๑๒๓๔๕๖๗๘๙๐",
+                    _ => "",
+                };
+                if !local.is_empty() {
+                    rows.push(local.chars().map(|c| c.to_string()).collect());
+                }
+            } else {
+                let extra = self.extra_letters();
+                if !extra.is_empty() {
+                    let mut keys: Vec<_> = extra
+                        .chars()
+                        .skip(self.extra_page * 9)
+                        .take(9)
+                        .map(|c| c.to_string())
+                        .collect();
+                    if extra.chars().count() > 9 {
+                        keys.push("…".into());
+                    }
+                    rows.push(keys);
+                }
+            }
             for (index, row) in ["qwertyuiop", "asdfghjkl", "zxcvbnm"].iter().enumerate() {
                 let mut keys: Vec<_> = row
                     .chars()
                     .map(|c| {
                         let s = c.to_string();
                         if self.symbols {
-                            symbol(&s).unwrap_or(c).to_string()
+                            mapped_symbol(&s, if self.code { CODE } else { SYMBOLS })
+                                .unwrap_or(c)
+                                .to_string()
                         } else {
-                            s
+                            self.native_key(c).to_string()
                         }
                     })
                     .collect();
                 if index == 2 {
-                    keys.insert(0, "Shift".into());
+                    keys.insert(
+                        0,
+                        if self.code {
+                            "123"
+                        } else if self.symbols {
+                            "#+="
+                        } else {
+                            "Shift"
+                        }
+                        .into(),
+                    );
                     keys.push("Backspace".into());
                 }
                 rows.push(keys);
@@ -423,6 +505,7 @@ impl Keyboard {
         self.trackpad = false;
         self.preview = 0;
         self.symbols = false;
+        self.code = false;
         self.glide_pad = false;
     }
 
@@ -478,6 +561,11 @@ impl Keyboard {
             return vec![];
         }
         let special = match label {
+            "…" if !self.symbols && self.extra_letters().chars().count() > 9 => {
+                self.extra_page =
+                    (self.extra_page + 1) % self.extra_letters().chars().count().div_ceil(9);
+                return vec![];
+            }
             "Mode" => Some(Action::ShowLayouts),
             "Lang" => Some(Action::SwitchLanguage),
             "Undo" => Some(Action::Undo),
@@ -485,8 +573,9 @@ impl Keyboard {
                 self.selecting = !self.selecting;
                 return vec![];
             }
-            "123" | "ABC" => {
-                self.symbols = label == "123";
+            "123" | "ABC" | "#+=" => {
+                self.code = label == "#+=";
+                self.symbols = label != "ABC";
                 return vec![];
             }
             "Copy" | "Cut" | "Paste" => Some(Action::Chord(vec![

@@ -270,3 +270,26 @@ fn correction_model_ids_are_bounded() {
     s.profiles.get_mut("coding").unwrap().correction_model = Some("local-1_std".into());
     assert!(s.validate().is_ok());
 }
+
+#[test]
+fn all_locale_pair_roundtrip() {
+    let mut s = Settings::default();
+    assert_eq!(crate::locale::catalogue().len(), 43);
+    for locale in crate::locale::catalogue() {
+        if !s.languages.iter().any(|l| l == locale.id) {
+            s.toggle_language(locale.id).unwrap();
+        }
+        s.primary_language(locale.id).unwrap();
+        assert_eq!(s.languages[0], locale.id);
+    }
+    s.primary_language("en@dv").unwrap();
+    s.primary_language("ar").unwrap();
+    let loaded = Settings::restore(&s.backup().unwrap()).unwrap();
+    assert_eq!(&loaded.languages[..2], ["ar", "en@dv"]);
+    assert_eq!(loaded.languages, s.languages);
+    for invalid in ["ar", "unknown", ""] {
+        let mut bad = loaded.clone();
+        bad.languages.push(invalid.into());
+        assert!(bad.validate().is_err());
+    }
+}

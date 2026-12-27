@@ -18,6 +18,9 @@ struct Active {
 }
 
 impl Active {
+    fn retargeted(&self, ic: &InputContext, target: Option<u32>) -> bool {
+        self.matches(ic) && (target.is_none() || self.target != target)
+    }
     fn matches(&self, ic: &InputContext) -> bool {
         self.wire.client_win() == ic.client_win()
             && self.wire.input_method_id() == ic.input_method_id()
@@ -156,7 +159,19 @@ impl<S: Server> ServerHandler<S> for XimHandler {
         }
         Ok(())
     }
-    fn handle_set_ic_values(&mut self, _: &mut S, _: &mut Context) -> Result<(), ServerError> {
+    fn handle_set_ic_values(&mut self, s: &mut S, c: &mut Context) -> Result<(), ServerError> {
+        let target =
+            c.ic.app_focus_win()
+                .or_else(|| c.ic.app_win())
+                .map(|w| w.get());
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.retargeted(&c.ic, target))
+        {
+            // SetICValues does not establish focus. Wait for a fresh SetICFocus.
+            self.deactivate(s)?;
+        }
         Ok(())
     }
     fn handle_forward_event(
@@ -241,4 +256,24 @@ impl XimSession {
         self.handler.deactivate(&mut self.server).map_err(error)?;
         self.server.conn().flush().map_err(error)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn same_ic_window_change_revokes_only_stale_targets() {
+    let ic = InputContext::new(
+        55,
+        std::num::NonZeroU16::MIN,
+        std::num::NonZeroU16::MIN,
+        "ko_KR.UTF-8".into(),
+    );
+    let active = Active {
+        wire: ic,
+        callbacks: true,
+        target: Some(101),
+        pending: "한".into(),
+    };
+    assert!(!active.retargeted(&active.wire, Some(101)));
+    assert!(active.retargeted(&active.wire, Some(202)));
+    assert!(active.retargeted(&active.wire, None));
 }

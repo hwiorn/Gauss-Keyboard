@@ -1,6 +1,9 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 mod catalogue;
+mod ranking;
+use std::collections::BTreeSet;
+use unicode_normalization::UnicodeNormalization;
 mod correction;
 mod storage;
 pub use catalogue::{catalogue, export_builtin, Locale};
@@ -27,9 +30,12 @@ struct Candidate {
 
 #[derive(Clone, Debug)]
 pub struct LanguageEngine {
+    locale: String,
+    index: std::sync::OnceLock<ranking::Index>,
     words: BTreeMap<String, Candidate>,
     follows: Transitions,
     personal: Counts,
+    snapshot: Option<(std::path::PathBuf, u64)>,
     correction: BTreeMap<String, u32>,
 }
 
@@ -42,9 +48,12 @@ impl Default for LanguageEngine {
             training.record(line);
         }
         let mut engine = Self {
+            locale: String::new(),
+            index: Default::default(),
             words: BTreeMap::new(),
             follows: training.bigrams,
             personal: Counts::default(),
+            snapshot: None,
             correction: BTreeMap::new(),
         };
         for (word, freq) in training.words {
@@ -90,13 +99,19 @@ fn bad_pack() -> io::Error {
 impl LanguageEngine {
     pub fn empty() -> Self {
         Self {
+            locale: String::new(),
+            index: Default::default(),
             words: BTreeMap::new(),
             follows: Transitions::new(),
             personal: Counts::default(),
+            snapshot: None,
             correction: BTreeMap::new(),
         }
     }
     fn add(&mut self, word: &str, frequency: u32, keys: Option<&String>) {
+        if frequency > 0 {
+            self.index.take();
+        }
         let seq = keys.map_or_else(|| physical(word), |s| s.to_lowercase());
         let entry = self
             .words
@@ -171,7 +186,12 @@ impl LanguageEngine {
         if last.chars().count() > 64 {
             return Vec::new();
         }
-        let last = last.to_lowercase();
+        let word_like = last.chars().all(|ch| {
+            ch.is_alphabetic()
+                || unicode_normalization::char::is_combining_mark(ch)
+                || matches!(ch, '-' | '\'' | '’' | '‘' | 'ʼ')
+        });
+        let last = self.normalize(last);
         let context = previous
             .split_whitespace()
             .next_back()
@@ -180,15 +200,41 @@ impl LanguageEngine {
         let next = self.follows.get(&context);
         let learned = self.personal.bigrams.get(&context);
 
-        let total: u64 = self
-            .words
-            .values()
-            .map(|c| u64::from(c.frequency))
-            .chain(self.personal.words.values().map(|n| u64::from(*n)))
-            .sum();
+        let idx = self.index();
+        let total = idx.total
+            + self
+                .personal
+                .words
+                .values()
+                .map(|n| u64::from(*n))
+                .sum::<u64>();
         let key = physical(&last);
         let mut hits = Vec::new();
-        for (word, entry) in &self.words {
+        let mut possible: BTreeSet<_> = if word_like {
+            next.into_iter()
+                .chain(learned)
+                .flat_map(|row| row.keys())
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        if !last.is_empty() {
+            possible.extend(idx.prefix(&key));
+            if word_like {
+                possible.extend(idx.prefix(&last));
+                possible.extend(self.personal.words.keys());
+                if last.len() >= 3 {
+                    possible.extend(idx.edits(&last).unwrap_or_default());
+                }
+                if let Some((name, _)) = self.words.get_key_value(&last) {
+                    possible.insert(name);
+                }
+            }
+        }
+        for candidate in possible {
+            let Some((word, entry)) = self.words.get_key_value(candidate) else {
+                continue;
+            };
             let weight: u64 = next
                 .into_iter()
                 .chain(learned)
@@ -205,19 +251,28 @@ impl LanguageEngine {
                     continue;
                 }
                 0
-            } else if word.starts_with(&last) {
+            } else if word_like && word.starts_with(&last) {
                 0
             } else if entry.paths.contains_key(&key) {
                 1
             } else if entry.paths.keys().any(|k| k.starts_with(&key)) {
                 3
-            } else if last.len() >= 3 && single_edit(&last, word) {
+            } else if word_like && last.len() >= 3 && single_edit(&last, word) {
                 4
             } else {
                 continue;
             };
             let personal_context = learned.is_some_and(|row| row.contains_key(word));
-            hits.push(((class, !personal_context), std::cmp::Reverse(score), word));
+            let echo = matches!(self.locale.as_str(), "en" | "en@dv")
+                && word == &last
+                && word.len() <= 3
+                && weight == 0
+                && !self.personal.words.contains_key(word);
+            hits.push((
+                (class, !personal_context, echo),
+                std::cmp::Reverse(score),
+                word,
+            ));
         }
         hits.sort_unstable();
         hits.into_iter()
@@ -227,6 +282,8 @@ impl LanguageEngine {
     }
 
     pub fn correct(&self, word: &str) -> Option<String> {
+        let normalized = word.nfc().collect::<String>();
+        let word = normalized.as_str();
         let len = word.chars().count();
         if !(4..=64).contains(&len)
             || !valid(word)
@@ -258,9 +315,11 @@ impl LanguageEngine {
         if let Some(decision) = self.model_decision(word, |other| scripts(other) == script) {
             return decision;
         }
-        let mut matches = self
-            .words
-            .iter()
+        let mut names = self.index().edits(word)?;
+        names.extend(self.personal.words.keys());
+        let mut matches = names
+            .into_iter()
+            .filter_map(|name| self.words.get_key_value(name))
             .filter(|(other, entry)| {
                 (entry.frequency > 0
                     || self.personal.words.get(*other).copied().unwrap_or_default() >= 3)
@@ -274,6 +333,8 @@ impl LanguageEngine {
     }
 
     pub fn reject(&mut self, word: &str) {
+        let normalized = word.nfc().collect::<String>();
+        let word = normalized.as_str();
         if valid(word) && self.personal.rejected.len() < 8192 {
             self.personal.rejected.insert(word.to_lowercase());
         }
@@ -283,7 +344,17 @@ impl LanguageEngine {
         if private {
             return;
         }
-        self.personal.record(text);
+        let normalized = self.normalize(text);
+        let text = normalized.as_str();
+        for expired in self.personal.record(text) {
+            if self
+                .words
+                .get(&expired)
+                .is_some_and(|entry| entry.frequency == 0)
+            {
+                self.words.remove(&expired);
+            }
+        }
         for token in text.split_whitespace() {
             let word = token.to_lowercase();
             if self.personal.words.contains_key(&word) && !self.words.contains_key(&word) {
@@ -297,10 +368,21 @@ impl LanguageEngine {
         if keys.is_empty() || keys.chars().count() > 256 {
             return Vec::new();
         }
-        let path = trace(&physical(keys));
+        let path = trace(&physical(&self.normalize(keys)));
+        if path.len() > 256 {
+            return Vec::new();
+        }
         let mut scores = Vec::new();
-        for (word, entry) in &self.words {
-            let allowance = path.len() / 3;
+        let mut candidates = self.index().swipe(&path);
+        candidates.extend(self.personal.words.keys());
+        for candidate in candidates {
+            let Some((word, entry)) = self.words.get_key_value(candidate) else {
+                continue;
+            };
+            if !self.native_word(word) {
+                continue;
+            }
+            let allowance = (path.len() / 3).min(8);
             let Some(edits) = entry
                 .paths
                 .values()

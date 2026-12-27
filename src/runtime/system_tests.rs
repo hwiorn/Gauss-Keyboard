@@ -56,9 +56,9 @@ fn language_switch_remembers_the_last_pair() {
     s.set_language("fr").unwrap();
     assert_eq!(s.language(), "fr");
     assert!(s.set_language("xx").is_err());
-    s.switch_language();
+    s.switch_language().unwrap();
     assert_eq!(s.language(), "ko");
-    s.switch_language();
+    s.switch_language().unwrap();
     assert_eq!(s.language(), "fr");
 }
 #[test]
@@ -200,4 +200,37 @@ fn configured_correction_model_obeys_privacy_and_power() {
     s.power.set(false);
     s.focus(2, "editor", "chat", true);
     assert_eq!(s.correction_choice(), None);
+}
+
+#[test]
+fn absent_login_session_only_allows_basic_static_composition() {
+    let mut s = Session::new(Settings {
+        languages: vec!["pinyin".into()],
+        ..Settings::default()
+    });
+    s.update_desktop(true, false, Some(1), false, None, false);
+    s.set_test_sensor(None);
+    s.mark_headless();
+    assert!(s.locked() && s.restricted());
+    assert!(
+        !s.allows_manual_profile()
+            && !s.allows_cloud()
+            && !s.allows_clipboard()
+            && !s.allows_macros()
+            && !s.allows_local_voice()
+    );
+    for ch in "nihao".chars() {
+        assert!(s.push(ch).commit.is_empty());
+    }
+    assert!(s.candidates().contains(&"你好".into()));
+    assert!(s.suggest("private").is_empty());
+    s.set_test_sensor(None);
+    assert!(!s.allows_static_conversion());
+    s.update_desktop(true, false, Some(2), true, None, false);
+    s.mark_headless();
+    assert!(!s.allows_static_conversion());
+    s.xim = true;
+    assert!(s.allows_static_conversion());
+    s.set_test_sensor(None);
+    assert!(!s.allows_static_conversion());
 }

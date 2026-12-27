@@ -6,6 +6,61 @@ use std::sync::{
     Arc,
 };
 
+fn flush_language(old: &Settings, next: &Settings, active: &str) -> bool {
+    next.languages.first().is_some_and(|primary| {
+        primary != active
+            && (old.languages.first() != Some(primary)
+                || !next.languages.iter().any(|l| l == active))
+    })
+}
+fn locale_label(id: &str) -> &str {
+    match id {
+        "ar" => "العربية",
+        "az" => "Azərbaycan",
+        "be" => "Беларуская",
+        "bg" => "Български",
+        "bs" => "Bosanski",
+        "ca" => "Català",
+        "chewing" => "中文 · 注音",
+        "cs" => "Čeština",
+        "da" => "Dansk",
+        "de" => "Deutsch",
+        "el" => "Ελληνικά",
+        "en" => "English",
+        "en@dv" => "English · Dvorak",
+        "eo" => "Esperanto",
+        "es" => "Español",
+        "fa" => "فارسی",
+        "fi" => "Suomi",
+        "fr" => "Français",
+        "fr-ch" => "Français · Suisse",
+        "gd" => "Gàidhlig",
+        "he" => "עברית",
+        "hr" => "Hrvatski",
+        "hu" => "Magyar",
+        "is" => "Íslenska",
+        "it" => "Italiano",
+        "ja" => "日本語",
+        "ko" => "한국어",
+        "lt" => "Lietuvių",
+        "lv" => "Latviešu",
+        "mk" => "Македонски",
+        "nb" => "Norsk bokmål",
+        "nl" => "Nederlands",
+        "pinyin" => "中文 · 拼音",
+        "pl" => "Polski",
+        "pt" => "Português",
+        "ro" => "Română",
+        "ru" => "Русский",
+        "sl" => "Slovenščina",
+        "sr" => "Српски",
+        "sv" => "Svenska",
+        "th" => "ไทย",
+        "tr" => "Türkçe",
+        "uk" => "Українська",
+        _ => id,
+    }
+}
 const TABS: [&str; 9] = [
     "Quick",
     "Input",
@@ -33,6 +88,9 @@ pub(super) struct Prefs {
     index: usize,
     layout: String,
     include_dictionary: bool,
+    dict_busy: bool,
+    pending_dict: Option<DictRequest>,
+    dict_status: String,
     confirm: Option<std::mem::Discriminant<Command>>,
     sample: String,
 }
@@ -185,8 +243,77 @@ impl Prefs {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DictOp {
+    Create,
+    Merge,
+    Replace,
+    Delete,
+}
+struct DictRequest {
+    locale: String,
+    op: DictOp,
+    expected: Option<String>,
+    source: Option<std::path::PathBuf>,
+}
+impl DictRequest {
+    fn new(
+        locale: &str,
+        op: DictOp,
+        expected: Option<&str>,
+        source: Option<std::path::PathBuf>,
+    ) -> io::Result<Self> {
+        if crate::locale::lookup(locale).is_none()
+            || (op == DictOp::Delete) != source.is_none()
+            || source.as_ref().is_some_and(|p| !p.is_absolute())
+        {
+            return Err(invalid("Invalid dictionary target"));
+        }
+        if (op == DictOp::Create) != expected.is_none() {
+            return Err(invalid(if expected.is_some() {
+                "Already installed. Choose merge or replace."
+            } else {
+                "No local dictionary. Choose create."
+            }));
+        }
+        Ok(Self {
+            locale: locale.into(),
+            op,
+            expected: expected.map(str::to_owned),
+            source,
+        })
+    }
+    fn commit(&self) -> io::Result<String> {
+        let id = &self.locale;
+        match (&self.source, self.op) {
+            (None, DictOp::Delete) => {
+                crate::dictionary::remove_checked(
+                    id,
+                    self.expected
+                        .as_deref()
+                        .ok_or_else(|| invalid("Missing dictionary revision"))?,
+                )?;
+                Ok(format!("{id}: removed local dictionary"))
+            }
+            (Some(path), op) if op != DictOp::Delete => {
+                let meta = crate::dictionary::install_checked(
+                    id,
+                    path,
+                    op == DictOp::Merge,
+                    self.expected.as_deref(),
+                )?;
+                Ok(format!("{id}: {} entries installed", meta.count))
+            }
+            _ => Err(invalid("Invalid dictionary operation")),
+        }
+    }
+}
 #[derive(Clone)]
 enum Command {
+    PrepareDict(DictOp),
+    CommitDict,
+    CancelDict,
+    ListDict,
     Tab(usize),
     Toggle(usize),
     Language(String),
@@ -230,6 +357,127 @@ enum Command {
     Install,
 }
 impl Desktop {
+    fn dictionary_action(
+        &mut self,
+        action: &Command,
+        cx: &mut Context<Self>,
+    ) -> io::Result<String> {
+        if self.preview || self.prefs.dict_busy {
+            return Err(invalid("Unavailable in preview or during an operation"));
+        }
+        let id = self
+            .config
+            .languages
+            .first()
+            .cloned()
+            .ok_or_else(|| invalid("Select a language"))?;
+        self.prefs.dict_status.clear();
+        let pending = self.prefs.pending_dict.take();
+        match action {
+            Command::CancelDict => return Ok("Cancelled".into()),
+            Command::CommitDict => {
+                let request = pending
+                    .filter(|r| r.locale == id)
+                    .ok_or_else(|| invalid("Language changed. Select again."))?;
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let status = request.commit()?;
+                            let engine =
+                                crate::language::LanguageEngine::for_locale(&request.locale);
+                            Ok::<_, io::Error>((status, engine))
+                        })
+                        .await;
+                    let _ = this.update(cx, |s, cx| {
+                        let message = match result {
+                            Err(e) => format!("Dictionary error: {e}"),
+                            Ok((status, engine)) if s.session.language() == id => {
+                                match engine
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|e| s.session.install_dictionary(&id, e))
+                                {
+                                    Ok(()) => status,
+                                    Err(e) => format!("{status}. Reload failed: {e}"),
+                                }
+                            }
+                            Ok((status, _)) => status,
+                        };
+                        s.prefs.dict_busy = false;
+                        s.prefs.dict_status = message.clone();
+                        s.status = message;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Command::PrepareDict(_) | Command::ListDict => {
+                let op = if let Command::PrepareDict(op) = action {
+                    Some(*op)
+                } else {
+                    None
+                };
+                let picker = op.filter(|op| *op != DictOp::Delete).map(|_| {
+                    cx.prompt_for_paths(gpui::PathPromptOptions {
+                        files: true,
+                        directories: false,
+                        multiple: false,
+                        prompt: Some("Choose a local dictionary".into()),
+                    })
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = async {
+                        let source = if let Some(picker) = picker {
+                            match picker
+                                .await
+                                .map_err(|_| invalid("Picker closed"))?
+                                .map_err(|e| io::Error::other(e.to_string()))?
+                            {
+                                Some(mut files) if files.len() == 1 => files.pop(),
+                                None => return Ok((None, "Cancelled".into())),
+                                _ => return Err(invalid("Choose one local file")),
+                            }
+                        } else {
+                            None
+                        };
+                        let entries = cx
+                            .background_executor()
+                            .spawn(async { crate::dictionary::list() })
+                            .await?;
+                        let existing = entries.iter().find(|e| e.locale == id);
+                        let status = existing
+                            .map(|e| format!("{id}: {} local entries", e.count))
+                            .unwrap_or_else(|| format!("{id}: no local dictionary"));
+                        let request = op
+                            .map(|op| {
+                                DictRequest::new(
+                                    &id,
+                                    op,
+                                    existing.map(|e| e.sha256.as_str()),
+                                    source,
+                                )
+                            })
+                            .transpose()?;
+                        Ok::<_, io::Error>((request, status))
+                    }
+                    .await;
+                    let _ = this.update(cx, |s, cx| {
+                        let (request, message) =
+                            result.unwrap_or_else(|e| (None, format!("Dictionary: {e}")));
+                        s.prefs.dict_busy = false;
+                        s.prefs.pending_dict = request;
+                        s.prefs.dict_status = message.clone();
+                        s.status = message;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            _ => return Err(invalid("Unknown dictionary request")),
+        }
+        self.prefs.dict_busy = true;
+        Ok("Working locally…".into())
+    }
     fn preference_action(
         &mut self,
         action: &Command,
@@ -245,6 +493,12 @@ impl Desktop {
         };
         let mut index = self.prefs.index;
         match action {
+            Command::PrepareDict(_)
+            | Command::CommitDict
+            | Command::CancelDict
+            | Command::ListDict => {
+                return self.dictionary_action(action, cx);
+            }
             Command::Tab(tab) => {
                 self.prefs.tab = *tab;
                 return Ok(String::new());
@@ -398,6 +652,11 @@ impl Desktop {
                 } else {
                     None
                 };
+                let model_language = next
+                    .languages
+                    .first()
+                    .cloned()
+                    .ok_or_else(|| invalid("Select a language"))?;
                 let cancel = Arc::new(AtomicBool::new(false));
                 self.prefs.installing = Some(cancel.clone());
                 let progress = Arc::new(std::sync::atomic::AtomicU8::new(0));
@@ -434,11 +693,7 @@ impl Desktop {
                     })
                     .detach();
                 }
-                let model_language = next
-                    .languages
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "ko".into());
+
                 cx.spawn(async move |this, cx| {
                     let result = cx
                         .background_executor()
@@ -599,6 +854,12 @@ impl Desktop {
         if !self.preview {
             next.save()?;
         }
+        if self.session.allows_manual_profile()
+            && flush_language(&self.config, &next, self.session.language())
+        {
+            let edit = self.session.commit();
+            self.edit(edit).map_err(io::Error::other)?;
+        }
         self.config = next;
         self.prefs.index = index;
         self.apply();
@@ -673,7 +934,14 @@ impl Desktop {
                 for (i, (label, on)) in [
                     ("Function row", c.show_functions),
                     ("Suggestions", c.show_suggestions),
-                    ("Hide when physical keyboard attached", c.hide_when_attached),
+                    (
+                        if width < 500. {
+                            "Hide with hardware keys"
+                        } else {
+                            "Hide when physical keyboard attached"
+                        },
+                        c.hide_when_attached,
+                    ),
                     ("Pin keyboard", c.pinned),
                     ("Voice", c.voice_enabled),
                     ("Voice shortcuts", c.shortcuts_enabled),
@@ -731,21 +999,20 @@ impl Desktop {
             }
             1 => {
                 let mut active = row();
-                for name in ["ko", "en", "fr", "it", "es", "pt", "de"] {
+                for locale in crate::locale::catalogue() {
+                    let name = locale.id;
                     let enabled = c.languages.iter().any(|l| l == name);
+                    let label = locale_label(name);
                     active = active.child(button(
                         format!(
-                            "{} {}",
+                            "{} {label} · {name}{}",
                             if enabled { "✓" } else { "+" },
-                            name.to_uppercase()
+                            if locale.rtl { " RTL" } else { "" }
                         ),
                         enabled,
                         Command::ToggleLanguage(name.into()),
                     ));
                 }
-                panel = panel
-                    .child("Enabled languages · first two switch with a tap")
-                    .child(active);
                 let current = c
                     .gestures
                     .get("space")
@@ -763,7 +1030,7 @@ impl Desktop {
                 panel = panel.child("Spacebar swipe").child(gestures);
                 let mut choices = row();
                 for id in &c.languages {
-                    if matches!(id.as_str(), "ko" | "en" | "fr" | "it" | "es" | "pt" | "de") {
+                    if crate::locale::lookup(id).is_some() {
                         choices = choices.child(button(
                             id.to_uppercase(),
                             c.languages.first() == Some(id),
@@ -802,10 +1069,20 @@ impl Desktop {
                     ));
                 }
                 panel = panel
-                    .child("Primary language")
+                    .child(format!(
+                        "Pair: {} · Tap to move first",
+                        c.languages
+                            .iter()
+                            .take(2)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(" ↔ ")
+                    ))
                     .child(choices)
                     .child(format!("Layout for {}", p.profile_id()))
-                    .child(layouts);
+                    .child(layouts)
+                    .child("Enable languages")
+                    .child(active);
             }
             2 => {
                 let mut choose = row();
@@ -875,6 +1152,55 @@ impl Desktop {
                     .child(format!("Preview: {}", p.sample));
             }
             3 => {
+                if !self.preview {
+                    panel = panel.child(format!(
+                        "Local dictionary · {} · TXT / TSV / DIC",
+                        c.languages.first().map_or("—", String::as_str)
+                    ));
+                    if p.dict_busy {
+                        panel = panel.child("Working locally…");
+                    } else if let Some(request) = &p.pending_dict {
+                        panel = panel
+                            .child(format!(
+                                "{:?} · {} · {}",
+                                request.op,
+                                request.locale,
+                                request
+                                    .source
+                                    .as_ref()
+                                    .map(|path| path.display().to_string())
+                                    .unwrap_or_else(|| "Remove local entries".into())
+                            ))
+                            .child(
+                                row()
+                                    .child(button("Cancel".into(), false, Command::CancelDict))
+                                    .child(button(
+                                        format!("Confirm {:?}", request.op),
+                                        false,
+                                        Command::CommitDict,
+                                    )),
+                            );
+                    } else {
+                        let mut actions =
+                            row().child(button("Status".into(), false, Command::ListDict));
+                        for op in [
+                            DictOp::Create,
+                            DictOp::Merge,
+                            DictOp::Replace,
+                            DictOp::Delete,
+                        ] {
+                            actions = actions.child(button(
+                                format!("{op:?}"),
+                                false,
+                                Command::PrepareDict(op),
+                            ));
+                        }
+                        panel = panel.child(actions);
+                    }
+                    if !p.dict_status.is_empty() {
+                        panel = panel.child(p.dict_status.clone());
+                    }
+                }
                 panel = panel.child(
                     row()
                         .child(button("Add copied word".into(), false, Command::AddWord))
@@ -1146,6 +1472,33 @@ mod tests {
         assert!(!token.load(super::Ordering::Acquire));
         p.sync_voice(false);
         assert!(token.load(super::Ordering::Acquire));
+    }
+    #[test]
+    fn locale_labels_are_readable() {
+        for l in crate::locale::catalogue() {
+            assert_ne!(super::locale_label(l.id), l.id);
+        }
+    }
+    #[test]
+    fn preserve_pending_when_primary_changes() {
+        let mut s = Settings::default();
+        let old = s.clone();
+        s.primary_language("en").unwrap();
+        assert!(super::flush_language(&old, &s, "ko"));
+        assert!(!super::flush_language(&old, &old, "en"));
+        assert!(!super::flush_language(&old, &s, "en"));
+    }
+    #[test]
+    fn dictionary_request_scope() {
+        use super::{DictOp, DictRequest};
+        let path = Some(std::path::PathBuf::from("/tmp/mock.txt"));
+        assert!(DictRequest::new("ar", DictOp::Create, None, path.clone()).is_ok());
+        assert!(DictRequest::new("ar", DictOp::Create, Some("stored"), path.clone()).is_err());
+        assert!(DictRequest::new("ar", DictOp::Replace, None, path.clone()).is_err());
+        assert!(DictRequest::new("ar", DictOp::Merge, Some("stored"), None).is_err());
+        assert!(DictRequest::new("ar", DictOp::Delete, None, None).is_err());
+        assert!(DictRequest::new("ar", DictOp::Delete, Some("stored"), None).is_ok());
+        assert!(DictRequest::new("??", DictOp::Create, None, path).is_err());
     }
     #[test]
     fn compact_tabs_wrap() {

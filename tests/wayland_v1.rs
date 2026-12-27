@@ -155,6 +155,9 @@ fn preedit_serial_keys_and_utf8_deletion_are_wire_requests() {
     assert_eq!(ime.word_before(1), Some("한글"));
     assert_eq!(ime.word_before(2), Some("a 한글"));
     assert!(ime.delete_before("different").is_err());
+    assert!(!ime.can_replace());
+    assert!(ime.replace_before("한글", "교정").is_err());
+    assert!(server.edits().is_empty());
     ime.delete_before("한글").unwrap();
     assert!(ime.delete_before("한글").is_err());
     assert!(matches!(&server.edits()[..],[

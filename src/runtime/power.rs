@@ -93,6 +93,7 @@ impl Session {
     }
 
     pub(super) fn refresh_correction(&mut self) {
+        self.correction_failed = false;
         let requested = self.correction_choice();
         if requested == self.correction_key.as_ref().map(|k| k.0.as_str())
             && self
@@ -106,6 +107,9 @@ impl Session {
         let id = requested.map(str::to_string);
         if let Err(error) = self.language.select_correction_model(id.as_deref(), &code) {
             eprintln!("Optional dictionary unavailable, using baseline: {error}");
+            self.correction_failed = true;
+            self.correction_key = None;
+            return;
         }
         self.correction_key = id.map(|name| (name, code));
     }

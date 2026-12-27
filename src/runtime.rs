@@ -30,11 +30,15 @@ pub struct Session {
     monitor: Option<system::Monitor>,
     power: power::Power,
     correction_key: Option<(String, String)>,
+    correction_failed: bool,
     deferred: std::collections::VecDeque<(String, bool)>,
     #[cfg(feature = "gui")]
     kwin: Option<kwin::Adapter>,
     unidentified: bool,
-    non_korean: String,
+    xim: bool,
+    headless: bool,
+    locale: String,
+    conversion: Option<crate::conversion::Composer>,
     previous_language: String,
     profile: Profile,
     stamp: Stamp,
@@ -45,12 +49,15 @@ pub struct Session {
     locked: bool,
     visible: bool,
     attached: bool,
-    korean: bool,
+
     composer: LayoutComposer,
     layout: Layout,
     typing: dispatch::Typing,
     started: std::time::Instant,
     language: LanguageEngine,
+    dictionary_epoch: u64,
+    learned: std::collections::HashMap<String, LanguageEngine>,
+    personal_path: Option<std::path::PathBuf>,
     writer: Option<personal::Writer>,
 }
 
@@ -62,21 +69,29 @@ impl Default for Session {
 
 impl Session {
     pub fn new(settings: Settings) -> Self {
+        let code = settings
+            .languages
+            .first()
+            .map(String::as_str)
+            .filter(|id| crate::locale::lookup(id).is_some())
+            .unwrap_or("en");
+        let language = LanguageEngine::for_locale(code).unwrap_or_else(|e| {
+            eprintln!("Cannot load {code} dictionary: {e}");
+            LanguageEngine::empty()
+        });
         Self {
-            korean: settings.languages.first().is_some_and(|v| v == "ko"),
+            locale: code.into(),
+            conversion: crate::conversion::Composer::new(code),
             monitor: None,
             power: power::Power::default(),
             correction_key: None,
+            correction_failed: false,
             deferred: Default::default(),
             #[cfg(feature = "gui")]
             kwin: None,
             unidentified: false,
-            non_korean: settings
-                .languages
-                .iter()
-                .find(|v| v.as_str() != "ko")
-                .cloned()
-                .unwrap_or_else(|| "en".into()),
+            xim: false,
+            headless: false,
             previous_language: String::new(),
             settings,
             profile: Profile::default(),
@@ -95,7 +110,10 @@ impl Session {
             layout: Layout::Dubeolsik,
             typing: dispatch::Typing::default(),
             started: std::time::Instant::now(),
-            language: LanguageEngine::default(),
+            language,
+            dictionary_epoch: 0,
+            learned: Default::default(),
+            personal_path: None,
             writer: None,
         }
     }
@@ -110,9 +128,17 @@ impl Session {
             self.category = category.into();
             self.select_profile(None);
             if self.profile.coding {
-                self.korean = false;
+                self.set_korean(false);
             }
         }
+    }
+
+    pub fn allows_static_conversion(&self) -> bool {
+        self.conversion.is_some()
+            && self.active()
+            && (!self.locked()
+                || (self.headless && self.monitor.as_ref().is_some_and(system::Monitor::headless)))
+            && (!self.sensitive || self.xim)
     }
 
     pub fn allows_manual_profile(&self) -> bool {
@@ -140,8 +166,13 @@ impl Session {
 
     pub fn blur(&mut self) {
         self.deferred.clear();
+        if let Some(ime) = &mut self.conversion {
+            ime.reset();
+        }
         self.target = None;
         self.unidentified = false;
+        self.xim = false;
+        self.headless = false;
         self.sensitive = false;
         self.layout = Layout::Dubeolsik;
         self.composer = LayoutComposer::new(self.layout);
@@ -242,17 +273,38 @@ impl Session {
     }
 
     pub fn is_korean(&self) -> bool {
-        self.korean
+        self.locale == "ko"
     }
     pub fn replace_settings(&mut self, settings: Settings) {
-        if self.settings.languages.first() != settings.languages.first() {
-            self.korean = settings.languages.first().is_some_and(|v| v == "ko");
-            self.non_korean = settings
+        if let Err(e) = self.try_replace_settings(settings) {
+            eprintln!("Rejected settings: {e}");
+        }
+    }
+    pub fn try_replace_settings(&mut self, settings: Settings) -> Result<(), String> {
+        if settings.languages.is_empty()
+            || settings
                 .languages
                 .iter()
-                .find(|v| v.as_str() != "ko")
-                .cloned()
-                .unwrap_or_else(|| "en".into());
+                .any(|v| crate::locale::lookup(v).is_none())
+        {
+            return Err("Unknown input language".into());
+        }
+        let primary = &settings.languages[0];
+        if self.settings.languages.first() != Some(primary)
+            || !settings.languages.contains(&self.locale)
+        {
+            if primary != &self.locale {
+                if !self.composer.text().is_empty()
+                    || self
+                        .conversion
+                        .as_ref()
+                        .is_some_and(|ime| !ime.raw().is_empty())
+                {
+                    return Err("Commit the active composition before switching languages".into());
+                }
+                let engine = LanguageEngine::for_locale(primary).map_err(|e| e.to_string())?;
+                self.activate(primary, engine);
+            }
             self.previous_language.clear();
         }
         self.settings = settings;
@@ -261,22 +313,34 @@ impl Session {
         if self.settings.pinned {
             self.show();
         }
+        Ok(())
     }
-
     pub fn set_korean(&mut self, value: bool) -> Edit {
-        if self.korean == value {
+        if self.is_korean() == value {
             return Edit::default();
         }
-        self.korean = value;
-        self.refresh_correction();
-        self.commit()
+        self.change_language(if value { "ko" } else { "en" })
+            .unwrap_or_else(|e| {
+                eprintln!("Language switch failed: {e}");
+                Edit::default()
+            })
     }
 
     pub fn push(&mut self, c: char) -> Edit {
         if !self.active() || c.is_control() {
             return Edit::default();
         }
-        if self.korean && self.layout.accepts(c) {
+        if self.allows_static_conversion() {
+            if let Some(ime) = &mut self.conversion {
+                self.stamp.revision += 1;
+                return Edit {
+                    commit: ime.push(c),
+                    preedit: ime.preedit(),
+                    backspace: false,
+                };
+            }
+        }
+        if self.is_korean() && self.layout.accepts(c) {
             self.stamp.revision += 1;
             self.composer
                 .push_at(c, self.started.elapsed().as_millis() as u64);
@@ -296,6 +360,14 @@ impl Session {
             return Edit::default();
         }
         self.stamp.revision += 1;
+        if let Some(ime) = &mut self.conversion {
+            if ime.backspace() {
+                return Edit {
+                    preedit: ime.preedit(),
+                    ..Edit::default()
+                };
+            }
+        }
         if self.composer.text().is_empty() {
             return Edit {
                 backspace: true,
@@ -315,7 +387,11 @@ impl Session {
         }
         self.stamp.revision += 1;
         Edit {
-            commit: std::mem::replace(&mut self.composer, LayoutComposer::new(self.layout)).text(),
+            commit: if let Some(ime) = &mut self.conversion {
+                ime.commit()
+            } else {
+                std::mem::replace(&mut self.composer, LayoutComposer::new(self.layout)).text()
+            },
             ..Edit::default()
         }
     }

@@ -1,7 +1,38 @@
 use super::*;
 use crate::voice::stream;
 pub(super) type Cache = Arc<Mutex<Option<(stream::Session, Instant)>>>;
+// A VAD endpoint starts a new, independently trimmed transcript. Recreate
+// only the missing word separator, never a gap inside one token stream.
+pub(super) struct Boundary {
+    spaced: bool,
+    previous: Option<(usize, char)>,
+}
+impl Boundary {
+    pub(super) fn new(lang: &str) -> Self {
+        Self {
+            spaced: !matches!(lang, "ja" | "zh"),
+            previous: None,
+        }
+    }
+
+    pub(super) fn append(&mut self, utterance: usize, mut delta: String) -> String {
+        let Some(first) = delta.chars().next() else {
+            return delta;
+        };
+        if self.spaced
+            && first.is_alphanumeric()
+            && self.previous.is_some_and(|(id, last)| {
+                id != utterance && (last.is_alphanumeric() || ".,;:!?…)]}’”".contains(last))
+            })
+        {
+            delta.insert(0, ' ');
+        }
+        self.previous = delta.chars().next_back().map(|c| (utterance, c));
+        delta
+    }
+}
 pub(super) fn publish(
+    boundary: &mut Boundary,
     target: Target,
     c: &Control,
     tx: &Sender<Update>,
@@ -18,8 +49,18 @@ pub(super) fn publish(
                 send(Update::Recording)?;
             }
         }
-        stream::Update::Partial { delta, preview, .. }
-        | stream::Update::Final { delta, preview, .. } => {
+        stream::Update::Partial {
+            delta,
+            preview,
+            utterance,
+            ..
+        }
+        | stream::Update::Final {
+            delta,
+            preview,
+            utterance,
+            ..
+        } => {
             if delta.chars().chain(preview.chars()).any(char::is_control) {
                 return Err("Unsafe transcript".into());
             }
@@ -28,7 +69,7 @@ pub(super) fn publish(
                 .then_some((target, preview));
             drop(view);
             if !delta.is_empty() {
-                send(Update::Commit(target, delta))?;
+                send(Update::Commit(target, boundary.append(utterance, delta)))?;
             }
         }
     }
@@ -97,10 +138,11 @@ fn run(
     } else {
         rx
     };
+    let mut boundary = Boundary::new(&cfg.lang);
     let result = service.listen(
         frames,
         || control.check().is_err(),
-        |event| publish(target, &control, tx, event),
+        |event| publish(&mut boundary, target, &control, tx, event),
     );
     if result.is_err() {
         control.cancel.store(true, Ordering::Release);

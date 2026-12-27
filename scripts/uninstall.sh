@@ -21,9 +21,11 @@ if [[ -f "$dir/channel" ]]; then
     [[ -L "$helper" && "$(readlink "$helper")" == "$dir/gauss-kde" ]] || exit 1
     files+=(channel gauss-kde)
 fi
+if [[ -f "$dir/LEXICON_NOTICES" ]]; then files+=(LEXICON_NOTICES); fi
 if [[ -f "$dir/gauss-update" ]]; then
     [[ -L "$prefix/bin/gauss-update" && "$(readlink "$prefix/bin/gauss-update")" == "$dir/gauss-update" ]] || exit 1
     files+=(gauss-update)
+    if [[ -f "$dir/gauss-asr" ]]; then files+=(gauss-asr gauss-asr.NOTICES gauss-vad gauss-vad.NOTICES); fi
 fi
 for file in "${files[@]}"; do [[ -f "$dir/$file" && ! -L "$dir/$file" ]] || exit 1; done
 (cd "$dir" && sha256sum "${files[@]}" | cmp - sha256)

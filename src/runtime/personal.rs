@@ -1,4 +1,4 @@
-use super::Session;
+use super::{LanguageEngine, Session};
 use std::{env, io, path::PathBuf, sync::mpsc, thread};
 
 pub(super) struct Writer {
@@ -38,12 +38,23 @@ impl Session {
         if self.writer.is_some() {
             return Err("Personal storage already open".into());
         }
+        let base = path;
+        let path = if self.language() == "en" {
+            base.clone()
+        } else {
+            base.with_file_name(format!("personal-{}.json", self.language()))
+        };
         match self.language.load_personal(&path) {
             Ok(()) => (),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(format!("Cannot load personal dictionary: {e}")),
         }
-        let mut model = self.language.clone();
+        let mut model = LanguageEngine::empty();
+        match model.load_personal(&path) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(format!("Cannot open personal dictionary: {e}")),
+        }
         let (tx, rx) = mpsc::sync_channel::<(String, bool)>(64);
         let handle = thread::Builder::new()
             .name("gauss-personal".into())
@@ -56,10 +67,18 @@ impl Session {
                     }
                     if let Err(e) = model.save_personal(&path) {
                         eprintln!("Could not save personal dictionary: {e}");
+                        if e.kind() == io::ErrorKind::WouldBlock {
+                            while rx.try_recv().is_ok() {}
+                            if let Err(error) = model.load_personal(&path) {
+                                eprintln!("Cannot resync personal dictionary: {error}");
+                                break;
+                            }
+                        }
                     }
                 }
             })
             .map_err(|e| e.to_string())?;
+        self.personal_path = Some(base);
         self.writer = Some(Writer {
             queue: Some(tx),
             join: Some(handle),

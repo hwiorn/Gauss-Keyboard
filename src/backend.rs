@@ -371,7 +371,17 @@ impl Wayland {
         (count != 0).then(|| &before[prefix.len()..])
     }
 
+    pub fn can_replace(&self) -> bool {
+        matches!(self.state.focus.current, Some(Endpoint::V2(_))) && !self.sensitive()
+    }
     pub fn delete_before(&mut self, expected: &str) -> Result<(), String> {
+        self.replace_before(expected, "")
+    }
+    pub fn replace_before(&mut self, expected: &str, replacement: &str) -> Result<(), String> {
+        check_text(replacement)?;
+        if replacement.chars().any(char::is_control) {
+            return Err("Unsafe replacement".into());
+        }
         check_text(expected)?;
         let generation = self.generation();
         self.poll()?;
@@ -387,7 +397,10 @@ impl Wayland {
         {
             return Err("No matching editable Wayland surrounding text".into());
         }
-        // v1 applies the byte-range deletion together with the following commit.
+        // KWin's v1 bridge can send text-input-v3.done immediately after deletion.
+        if !replacement.is_empty() && !matches!(ctx, Endpoint::V2(_)) {
+            return Err("Atomic replacement unavailable".into());
+        }
         let bytes = expected.len() as u32;
         match ctx {
             Endpoint::V1(ctx) => {
@@ -396,6 +409,9 @@ impl Wayland {
             }
             Endpoint::V2(ctx) => {
                 ctx.delete_surrounding_text(bytes, 0);
+                if !replacement.is_empty() {
+                    ctx.commit_string(replacement.to_owned());
+                }
                 ctx.commit(serial);
             }
         }

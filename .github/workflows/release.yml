@@ -51,9 +51,28 @@ jobs:
         run: |
           cargo test --workspace --locked --release --features gui
           cargo build --release --locked --features gui --bin gauss-keyboard
+      - name: Build optional standalone speech tools
+        shell: bash
+        run: |
+          mkdir -p dist
+          for tool in gauss-vad gauss-asr; do
+            manifest="tools/$tool/Cargo.toml"
+            cargo fetch --locked --manifest-path "$manifest"
+            cargo test --offline --locked --release --manifest-path "$manifest"
+            cargo build --offline --locked --release --manifest-path "$manifest" --bin "$tool"
+            test -s "tools/$tool/THIRD_PARTY_NOTICES"
+            test -s "tools/$tool/Cargo.lock"
+            archive="$tool-linux-$ARCH.tar.gz"
+            tar -czf "dist/$archive" LICENSE -C "tools/$tool" THIRD_PARTY_NOTICES Cargo.lock -C target/release "$tool"
+            (cd dist && sha256sum "$archive" > "$archive.sha256" && sha256sum -c "$archive.sha256")
+          done
       - name: Package and verify
         shell: bash
         run: |
+          /usr/bin/python3 -B tests/ja_lex_test.py
+          /usr/bin/python3 -B tests/zh_lex.py
+          /usr/bin/python3 -B tests/cldr_lexicons.py
+          /usr/bin/python3 -B tests/common_lex.py
           /usr/bin/python3 tests/release_workflow.py
           /usr/bin/python3 -I tests/packaging_update.py
           /usr/bin/python3 -I tests/acceptance_trace.py
@@ -74,22 +93,10 @@ jobs:
           test "$(rpm -qp --qf '%{ARCH}' "$base.rpm")" = "$ARCH"
           test "$(dpkg-deb -f "$base.deb" Architecture)" = "$(dpkg --print-architecture)"
           rpm -qpl "$base.rpm" | grep -Fx /usr/share/applications/io.github.hwiorn.GaussKeyboard.desktop
+          rpm -qpl "$base.rpm" | grep -Fx /usr/share/licenses/gauss-keyboard/LEXICON_NOTICES
+          tar -xOf "$base.tar.gz" ./LEXICON_NOTICES | cmp - <(python3 -I packaging/lexicon-notices.py)
           rpm -qpR "$base.rpm" | grep -F 'libvulkan.so.1'
           dpkg-deb -f "$base.deb" Depends | grep -F libvulkan1
-      - name: Build optional standalone speech tools
-        shell: bash
-        run: |
-          for tool in gauss-vad gauss-asr; do
-            manifest="tools/$tool/Cargo.toml"
-            cargo fetch --locked --manifest-path "$manifest"
-            cargo test --offline --locked --release --manifest-path "$manifest"
-            cargo build --offline --locked --release --manifest-path "$manifest" --bin "$tool"
-            test -s "tools/$tool/THIRD_PARTY_NOTICES"
-            test -s "tools/$tool/Cargo.lock"
-            archive="$tool-linux-$ARCH.tar.gz"
-            tar -czf "dist/$archive" LICENSE -C "tools/$tool" THIRD_PARTY_NOTICES Cargo.lock -C target/release "$tool"
-            (cd dist && sha256sum "$archive" > "$archive.sha256" && sha256sum -c "$archive.sha256")
-          done
       - name: Audit all unstripped binaries
         run: |
           python3 -B scripts/audit-distribution.py --build-dir target/release/build \

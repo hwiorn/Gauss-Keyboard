@@ -22,10 +22,10 @@ pkgrel=1
 pkgdesc='Gauss Keyboard for Linux'
 arch=('x86_64' 'aarch64')
 url='{homepage}'
-license=('MIT')
+license=('MIT' 'Apache-2.0' 'BSD-2-Clause' 'Unicode-3.0' 'CC0-1.0' 'CC-BY-2.0-FR' 'LicenseRef-IPADIC')
 depends=('libxkbcommon-x11' 'wayland' 'fontconfig' 'libx11' 'libxcb' 'vulkan-icd-loader' 'libglvnd')
 """
-    src = "pkgname=gauss-keyboard\n" + common + f"""makedepends=('cargo' 'clang' 'pkgconf')
+    src = "pkgname=gauss-keyboard\n" + common + f"""makedepends=('python' 'cargo' 'clang' 'pkgconf')
 source=('{base}/{source}')
 sha256sums=('{digest(source)}')
 build() {{
@@ -39,6 +39,7 @@ package() {{
     install -Dm755 target/release/gauss-keyboard "$pkgdir/usr/bin/gauss-keyboard"
     install -Dm644 vendor/gpui_platform_linux/LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
     install -Dm644 vendor/gpui_platform_linux/NOTICE-GAUSS "$pkgdir/usr/share/licenses/$pkgname/NOTICE-GAUSS"
+    python3 -I packaging/lexicon-notices.py > "$pkgdir/usr/share/licenses/$pkgname/LEXICON_NOTICES"
     install -Dm644 packaging/THIRD_PARTY_NOTICES "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }}
@@ -50,7 +51,7 @@ conflicts=('gauss-keyboard')
   desc "Gauss Keyboard for Linux"
   homepage "{homepage}"
   version "{version}"
-  license "MIT"
+  license all_of: ["MIT", "Apache-2.0", "BSD-2-Clause", "Unicode-3.0", "CC0-1.0", "CC-BY-2.0-FR", "LicenseRef-IPADIC"]
   depends_on :linux
 """
     for arch, cpu in (("x86_64", "intel"), ("aarch64", "arm")):
@@ -67,6 +68,7 @@ conflicts=('gauss-keyboard')
     install -Dm644 io.github.hwiorn.GaussKeyboard.desktop "$pkgdir/usr/share/applications/io.github.hwiorn.GaussKeyboard.desktop"
     install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
     install -Dm644 NOTICE-GAUSS "$pkgdir/usr/share/licenses/$pkgname/NOTICE-GAUSS"
+    install -Dm644 LEXICON_NOTICES "$pkgdir/usr/share/licenses/$pkgname/LEXICON_NOTICES"
     install -Dm644 THIRD_PARTY_NOTICES "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES"
     install -Dm755 gauss-kde "$pkgdir/usr/bin/gauss-kde"
     install -Dm755 gauss-keyboard "$pkgdir/usr/bin/gauss-keyboard"
@@ -76,7 +78,7 @@ conflicts=('gauss-keyboard')
     formula += """
   def install
     bin.install "gauss-keyboard"
-    doc.install "THIRD_PARTY_NOTICES", "LICENSE", "LICENSE-APACHE", "NOTICE-GAUSS"
+    doc.install "LEXICON_NOTICES", "THIRD_PARTY_NOTICES", "LICENSE", "LICENSE-APACHE", "NOTICE-GAUSS"
   end
 
   test do

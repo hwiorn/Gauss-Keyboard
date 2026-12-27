@@ -95,6 +95,13 @@ impl Backend {
             Driver::Xim(_) => "XIM: focused text only; shortcuts and personalization disabled",
         }
     }
+    pub fn is_xim(&self) -> bool {
+        match &self.0 {
+            Driver::Wayland(_) => false,
+            #[cfg(feature = "x11-input")]
+            Driver::Xim(_) => true,
+        }
+    }
     pub fn active(&self) -> bool {
         match &self.0 {
             Driver::Wayland(w) => w.active(),
@@ -160,6 +167,20 @@ impl Backend {
             Driver::Wayland(w) => w.word_before(count),
             #[cfg(feature = "x11-input")]
             Driver::Xim(_) => None,
+        }
+    }
+    pub fn can_replace(&self) -> bool {
+        match &self.0 {
+            Driver::Wayland(w) => w.can_replace(),
+            #[cfg(feature = "x11-input")]
+            Driver::Xim(_) => false,
+        }
+    }
+    pub fn replace_before(&mut self, expected: &str, replacement: &str) -> Result<(), String> {
+        match &mut self.0 {
+            Driver::Wayland(w) => w.replace_before(expected, replacement),
+            #[cfg(feature = "x11-input")]
+            Driver::Xim(_) => Err("Atomic replacement unavailable".into()),
         }
     }
     pub fn delete_before(&mut self, expected: &str) -> Result<(), String> {

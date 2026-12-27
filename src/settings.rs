@@ -316,7 +316,12 @@ impl Settings {
             return Err(invalid("invalid theme"));
         }
         if self.languages.is_empty()
-            || self.languages.iter().any(|l| l.trim().is_empty())
+            || self.languages.len() > crate::locale::catalogue().len()
+            || self
+                .languages
+                .iter()
+                .enumerate()
+                .any(|(i, l)| crate::locale::lookup(l).is_none() || self.languages[..i].contains(l))
             || self.clipboard_ttl_seconds == 0
         {
             return Err(invalid("invalid language or history options"));
@@ -337,7 +342,7 @@ impl Settings {
                 return Err(invalid("Keep one enabled language"));
             }
             self.languages.remove(index);
-        } else if matches!(language, "en" | "ko" | "fr" | "es" | "de" | "pt" | "it") {
+        } else if crate::locale::lookup(language).is_some() {
             self.languages.push(language.to_owned());
         } else {
             return Err(invalid("Unsupported language"));
