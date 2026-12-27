@@ -10,3 +10,6 @@ pub mod platform;
 pub mod runtime;
 pub mod settings;
 pub mod voice;
+
+#[cfg(feature = "x11-input")]
+pub mod x11_input;

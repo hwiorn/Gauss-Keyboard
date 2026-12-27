@@ -127,6 +127,10 @@ impl Session {
         self.set_locked(true);
         self.monitor = Some(Monitor::start()?);
         #[cfg(feature = "gui")]
+        if let Err(error) = self.power.watch() {
+            eprintln!("Power monitor unavailable: {error}");
+        }
+        #[cfg(feature = "gui")]
         if std::env::var_os("GAUSS_KWIN_PROFILE").as_deref() == Some(std::ffi::OsStr::new("1")) {
             match super::kwin::Adapter::open() {
                 Ok(adapter) => self.kwin = Some(adapter),
@@ -154,14 +158,17 @@ impl Session {
         });
         #[cfg(not(feature = "gui"))]
         let app: Option<String> = None;
-        self.update_desktop(
+        let changed = self.update_desktop(
             keyboard.is_none(),
             keyboard.unwrap_or(false),
             backend.active().then(|| backend.generation()),
             backend.sensitive(),
             app.as_deref(),
             backend.terminal(),
-        )
+        );
+        self.flush_deferred();
+        self.refresh_correction();
+        changed
     }
 
     pub(super) fn update_desktop(
@@ -226,6 +233,7 @@ impl Session {
         if !self.korean {
             self.non_korean = code.into();
         }
+        self.refresh_correction();
         Ok(edit)
     }
     pub(super) fn switch_language(&mut self) -> Edit {

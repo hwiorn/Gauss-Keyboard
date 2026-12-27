@@ -11,6 +11,8 @@ pub enum Layout {
     Naratgul,
     Sebeolsik390,
     Sebeolsik391,
+    Sun1990,
+    FinalNoShift,
     Anmatae,
     P3,
     ShinP2,
@@ -59,6 +61,8 @@ impl Layout {
             "dubeolsik" | "2-ksx5002" => Some(Self::Dubeolsik),
             "cheonjiin" => Some(Self::Cheonjiin),
             "naratgul" => Some(Self::Naratgul),
+            "3-sun1990" => Some(Self::Sun1990),
+            "3-91_noshift" => Some(Self::FinalNoShift),
             "3-90" => Some(Self::Sebeolsik390),
             "3-91" => Some(Self::Sebeolsik391),
             "3-p3" => Some(Self::P3),
@@ -125,6 +129,8 @@ impl LayoutComposer {
                 three_set(&self.keys, self.layout == Layout::Sebeolsik391)
             }
             Layout::P3 | Layout::ShinP2 => galma(&self.keys, self.layout == Layout::ShinP2),
+            Layout::Sun1990 => sun1990(&self.keys),
+            Layout::FinalNoShift => final_no_shift(&self.keys),
             Layout::Anmatae => anmatae(&self.keys),
             Layout::Qwerty => self.keys.clone(),
             Layout::Dvorak => latin(
@@ -420,6 +426,81 @@ fn final_symbol(key: char) -> char {
 
 // 3-90 and 3-91 have distinct physical onset and coda keys. Build one syllable at a
 // time to prevent an explicit coda migrating onto the next syllable.
+// No-shift layouts encode either a relocated key or an explicit key pair.
+// Reduce them to already tested three-set articulation, not two-set guesses.
+fn sun1990(input: &str) -> String {
+    let mut physical = String::new();
+    for key in input.chars() {
+        physical.push(match key {
+            '9' => '0',
+            '0' => 'R',
+            '/' => 'A',
+            '-' => '!',
+            '=' => 'Z',
+            '\\' => 'E',
+            '[' => 'W',
+            ']' => 'Q',
+            k => k,
+        });
+    }
+    three_set(&physical, false)
+}
+
+fn final_no_shift(input: &str) -> String {
+    let mut keys = input.chars().peekable();
+    let mut physical = String::new();
+    while let Some(k) = keys.next() {
+        let following = keys.peek().copied();
+        let replacement = match (k, following) {
+            ('k', Some('j')) | ('j', Some('k')) => Some("kk"),
+            ('u', Some('i')) | ('i', Some('u')) => Some("uu"),
+            (';', Some('l')) | ('l', Some(';')) => Some(";;"),
+            ('n', Some('m')) | ('m', Some('n')) => Some("nn"),
+            ('l', Some('k')) | ('k', Some('l')) => Some("ll"),
+            ('/' | '9', Some('f')) => Some("vf"),
+            ('/' | '9', Some('r')) => Some("vr"),
+            ('/' | '9', Some('t')) => Some("bt"),
+            ('/' | '9', Some('c')) => Some("bc"),
+            ('/' | '9', Some('g')) => Some("G"),
+            ('/', Some('e')) => Some("7"),
+            ('/', Some('v')) => Some("8"),
+            ('/', Some('b')) => Some("bd"),
+            ('[', Some(ch)) => match ch {
+                '1' => Some("!"),
+                '2' => Some("@"),
+                '3' => Some("#"),
+                'q' => Some("Q"),
+                'w' => Some("W"),
+                'a' => Some("A"),
+                's' => Some("S"),
+                'z' => Some("Z"),
+                'x' => Some("X"),
+                '4' => Some("F"),
+                '5' => Some("wW"),
+                'e' => Some("E"),
+                'r' => Some("R"),
+                't' => Some("T"),
+                'd' => Some("D"),
+                'f' => Some("$"),
+                'c' => Some("C"),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(mapped) = replacement {
+            physical.push_str(mapped);
+            keys.next();
+        } else {
+            match k {
+                '/' => physical.push_str("vd"),
+                '9' => physical.push_str("bd"),
+                _ => physical.push(k),
+            }
+        }
+    }
+    three_set(&physical, true)
+}
+
 fn three_set(input: &str, final_layout: bool) -> String {
     let mut out = String::new();
     let mut cell = String::new();

@@ -26,6 +26,14 @@ pub struct Theme {
     pub feedback: bool,
     pub animation: u8,
 }
+impl Theme {
+    pub fn dark_for(&self, system_dark: bool) -> bool {
+        self.dark.unwrap_or(system_dark)
+    }
+    pub fn accent_rgb(&self) -> u32 {
+        u32::from_str_radix(self.accent.trim_start_matches('#'), 16).unwrap_or(0x5645d4)
+    }
+}
 impl Default for Theme {
     fn default() -> Self {
         Self {
@@ -48,6 +56,7 @@ impl Default for Theme {
 pub struct Profile {
     pub coding: bool,
     pub autocorrect: bool,
+    pub correction_model: Option<String>,
     pub functions: Vec<String>,
     pub layout: String,
     pub dictionary: Vec<String>,
@@ -130,6 +139,7 @@ impl Default for Profile {
         Self {
             coding: false,
             autocorrect: true,
+            correction_model: None,
             functions: vec![],
             layout: "default".into(),
             dictionary: vec![],
@@ -262,12 +272,42 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    fn check_space(mode: &str) -> io::Result<()> {
+        match mode {
+            "cursor" | "language" | "disabled" => Ok(()),
+            _ => Err(invalid("Unsupported space gesture")),
+        }
+    }
+    pub fn set_space_gesture(&mut self, mode: &str) -> io::Result<()> {
+        Self::check_space(mode)?;
+        self.gestures.insert("space".into(), mode.into());
+        Ok(())
+    }
     fn validate(&self) -> io::Result<()> {
+        if let Some(mode) = self.gestures.get("space") {
+            Self::check_space(mode)?;
+        }
+        for id in self
+            .profiles
+            .values()
+            .filter_map(|profile| profile.correction_model.as_deref())
+        {
+            if id.is_empty()
+                || id.len() > 64
+                || !id.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
+                })
+            {
+                return Err(invalid("Invalid correction model ID"));
+            }
+        }
         let color = |s: &str| {
             s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
         };
         if !color(&self.theme.accent)
             || !color(&self.theme.trail)
+            || self.theme.font.trim().is_empty()
+            || self.theme.font.chars().any(char::is_control)
             || !(8..=128).contains(&self.theme.font_size)
             || self.theme.radius > 128
             || !(1..=100).contains(&self.theme.opacity)

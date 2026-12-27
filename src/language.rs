@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 mod catalogue;
+mod correction;
 mod storage;
 pub use catalogue::{catalogue, export_builtin, Locale};
 use std::io::{self, Read};
@@ -29,6 +30,7 @@ pub struct LanguageEngine {
     words: BTreeMap<String, Candidate>,
     follows: Transitions,
     personal: Counts,
+    correction: BTreeMap<String, u32>,
 }
 
 impl Default for LanguageEngine {
@@ -43,6 +45,7 @@ impl Default for LanguageEngine {
             words: BTreeMap::new(),
             follows: training.bigrams,
             personal: Counts::default(),
+            correction: BTreeMap::new(),
         };
         for (word, freq) in training.words {
             engine.add(&word, freq, None);
@@ -90,6 +93,7 @@ impl LanguageEngine {
             words: BTreeMap::new(),
             follows: Transitions::new(),
             personal: Counts::default(),
+            correction: BTreeMap::new(),
         }
     }
     fn add(&mut self, word: &str, frequency: u32, keys: Option<&String>) {
@@ -250,6 +254,9 @@ impl LanguageEngine {
         let script = scripts(word);
         if !script.is_power_of_two() {
             return None;
+        }
+        if let Some(decision) = self.model_decision(word, |other| scripts(other) == script) {
+            return decision;
         }
         let mut matches = self
             .words

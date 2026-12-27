@@ -79,6 +79,7 @@ fn help_lists_complete_entrypoints() {
         }));
     for flag in [
         "--keyboard",
+        "--keyboard-x11",
         "--preview",
         "--settings",
         "--suggest",
@@ -94,9 +95,11 @@ fn help_lists_complete_entrypoints() {
 #[cfg(not(feature = "gui"))]
 #[test]
 fn headless_build_explains_missing_gui_feature() {
-    let result = headless(&["--keyboard"]);
-    assert_eq!(result.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("--features gui"));
+    for flag in ["--keyboard", "--keyboard-x11"] {
+        let result = headless(&[flag]);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--features gui"));
+    }
 }
 
 #[test]
@@ -247,7 +250,7 @@ fn voice_status_without_model_never_captures_audio() {
 #[cfg(feature = "gui")]
 #[test]
 fn gui_without_display_exits_cleanly() {
-    for mode in ["--keyboard", "--settings", "--preview"] {
+    for mode in ["--keyboard", "--keyboard-x11", "--settings", "--preview"] {
         let result = Command::new(env!("CARGO_BIN_EXE_gauss-keyboard"))
             .arg(mode)
             .env_remove("DISPLAY")
@@ -309,4 +312,80 @@ fn cancelled_install_does_not_access_missing_source() {
         gauss_keyboard::model::install(Some(std::path::Path::new("/dev/null/missing")), &cancelled)
             .unwrap_err();
     assert!(error.contains("cancel"));
+}
+
+#[test]
+fn disabled_voice_denies_activation_before_accessing_private_inputs() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = base.path();
+    let config = dir.join("config/gauss");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("settings.json"), r#"{"voice_enabled":false}"#).unwrap();
+    // Even a regression must never reach curl in these tests.
+    std::fs::write(dir.join("unusable"), b"not a directory").unwrap();
+    std::fs::write(dir.join("sample"), b"offline model").unwrap();
+    let invoke = |args: &[&str], home: &str| {
+        Command::new(env!("CARGO_BIN_EXE_gauss-keyboard"))
+            .current_dir(dir)
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("XDG_DATA_HOME", dir.join(home))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["download"][..],
+        &["import-nano", "private-source"],
+        &["install", "provider", "ko", "sample"],
+        &["select", "provider"],
+        &["stream", "ko", "private-clip", "/missing-runner"],
+        &["pcm", "ko", "private-clip", "/missing-runner"],
+        &["record", "ko", "1", "/missing-runner"],
+    ] {
+        let home = if args[0] == "download" {
+            "unusable"
+        } else {
+            "data"
+        };
+        let result = invoke(&[&["--voice"][..], args].concat(), home);
+        assert_eq!(result.status.code(), Some(1), "{}", args[0]);
+        assert!(result.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr),
+            "Voice disabled\n",
+            "{}",
+            args[0]
+        );
+        assert!(!dir.join("data").exists());
+    }
+    let status = invoke(&["--voice", "status"], "unusable");
+    assert!(status.status.success() && status.stderr.is_empty());
+    assert_eq!(status.stdout, b"disabled\n");
+    assert!(invoke(&["--version"], "unusable").status.success());
+}
+
+#[test]
+fn invalid_settings_do_not_start_model_installation_or_streaming() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir(d.path().join("gauss")).unwrap();
+    std::fs::write(d.path().join("gauss/settings.json"), b"{").unwrap();
+    for args in [
+        &["import-nano", "private-source"][..],
+        &["stream", "ko", "private-clip", "/missing-runner"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_gauss-keyboard"))
+            .env("XDG_CONFIG_HOME", d.path())
+            .env("XDG_DATA_HOME", d.path().join("data"))
+            .arg("--voice")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            error.contains("settings") && !error.contains("private") && !error.contains("install:")
+        );
+        assert!(!d.path().join("data").exists());
+    }
 }

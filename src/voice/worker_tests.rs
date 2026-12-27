@@ -166,3 +166,107 @@ fn reference_pcm_through_ready_worker() {
     }
     assert!(committed);
 }
+#[test]
+fn stable_only_and_scoped_preview() {
+    use super::super::stream::Update as In;
+    let (tx, rx) = mpsc::channel();
+    let c = Arc::new(Control::default());
+    let mut w = Worker::default();
+    w.active = Some((c.clone(), rx));
+    let other = Target {
+        generation: 3,
+        ..FIELD
+    };
+    let send = |e| live::publish(FIELD, &c, &tx, e);
+    send(In::Ready {}).unwrap();
+    assert_eq!(w.poll(), Some(Update::Recording));
+    send(In::Partial {
+        samples: 10,
+        utterance: 0,
+        delta: String::new(),
+        preview: "unstable".into(),
+    })
+    .unwrap();
+    assert!(w.poll().is_none());
+    assert_eq!(w.preview(FIELD), Some("unstable"));
+    assert_eq!(w.preview(other), None);
+    assert_eq!(
+        w.preview(Target {
+            sensitive: true,
+            ..FIELD
+        }),
+        None
+    );
+    send(In::Partial {
+        samples: 20,
+        utterance: 0,
+        delta: "stable".into(),
+        preview: "new".into(),
+    })
+    .unwrap();
+    assert_eq!(w.poll(), Some(Update::Commit(FIELD, "stable".into())));
+    assert_eq!(w.preview(FIELD), Some("new"));
+    w.stop();
+    assert_eq!(w.preview(FIELD), None);
+    send(In::Final {
+        samples: 30,
+        utterance: 0,
+        delta: "tail".into(),
+        preview: String::new(),
+    })
+    .unwrap();
+    assert_eq!(w.poll(), Some(Update::Commit(FIELD, "tail".into())));
+    w.cancel();
+    assert!(send(In::Ready {}).is_err());
+    assert!(w.poll().is_none());
+}
+#[test]
+#[ignore = "requires local public Korean PCM and installed CPU workers"]
+fn live_worker_reference() {
+    let field = FIELD;
+    let mut w = Worker::default();
+    let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
+    let input = std::fs::read(get("GAUSS_TEST_PCM")).unwrap();
+    for i in 0..2 {
+        w.start_live(
+            field,
+            Input::Pcm(input.clone()),
+            Config {
+                model: get("GAUSS_TEST_Q8"),
+                lang: "ko".into(),
+                runner: get("GAUSS_TEST_ASR"),
+                vad: Some(get("GAUSS_TEST_VAD")),
+            },
+        )
+        .unwrap();
+        let mut stable = String::new();
+        let mut cold = false;
+        let began = Instant::now();
+        while w.pending() {
+            match w.poll() {
+                Some(Update::Loading) => cold = true,
+                Some(Update::Commit(target, text)) => {
+                    assert_eq!(target, field);
+                    stable.push_str(&text);
+                }
+                Some(Update::Failed(msg)) => panic!("{msg}"),
+                _ => (),
+            }
+            assert!(began.elapsed() < Duration::from_secs(180));
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(cold, i == 0);
+        assert!(stable.chars().any(|c| ('가'..='힣').contains(&c)));
+        assert_eq!(w.preview(field), None);
+    }
+}
+
+#[test]
+fn release_idle_keeps_pending_recovery() {
+    let mut w = Worker::default();
+    w.defer(FIELD, "pending".into());
+    let old = w.live_cache.clone();
+    w.release_idle();
+    assert!(!Arc::ptr_eq(&old, &w.live_cache));
+    assert_eq!(w.recover(FIELD).as_deref(), Some("pending"));
+}

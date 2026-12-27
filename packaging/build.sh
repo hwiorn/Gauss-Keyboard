@@ -29,7 +29,7 @@ mkdir -p "$out"
 name=gauss-keyboard-linux-$arch
 mkdir "$stage/portable"
 cp "$binary" "$stage/portable/gauss-keyboard"
-cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES scripts/install.sh scripts/uninstall.sh packaging/gauss-kde "packaging/$desktop" "$stage/portable/"
+cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES scripts/install.sh scripts/uninstall.sh packaging/gauss-kde packaging/gauss-update "packaging/$desktop" "$stage/portable/"
 tar -czf "$out/$name.tar.gz" -C "$stage/portable" .
 deb="$stage/deb"
 install -Dm755 "$binary" "$deb/usr/bin/gauss-keyboard"

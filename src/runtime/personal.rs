@@ -76,6 +76,13 @@ impl Session {
         {
             return;
         }
+        if self.power_saver() {
+            if self.deferred.len() == 32 {
+                self.deferred.pop_front();
+            }
+            self.deferred.push_back((word.to_owned(), reject));
+            return;
+        }
         if reject {
             self.language.reject(word);
         } else {

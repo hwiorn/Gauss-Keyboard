@@ -21,6 +21,10 @@ if [[ -f "$dir/channel" ]]; then
     [[ -L "$helper" && "$(readlink "$helper")" == "$dir/gauss-kde" ]] || exit 1
     files+=(channel gauss-kde)
 fi
+if [[ -f "$dir/gauss-update" ]]; then
+    [[ -L "$prefix/bin/gauss-update" && "$(readlink "$prefix/bin/gauss-update")" == "$dir/gauss-update" ]] || exit 1
+    files+=(gauss-update)
+fi
 for file in "${files[@]}"; do [[ -f "$dir/$file" && ! -L "$dir/$file" ]] || exit 1; done
 (cd "$dir" && sha256sum "${files[@]}" | cmp - sha256)
 if [[ -e "$dir/desktop.sha256" ]]; then
@@ -42,6 +46,7 @@ if [[ -f "$dir/channel" ]]; then rm -- "$helper"; fi
 if [[ -e "$dir/desktop.sha256" ]]; then
     rm -- "$desktop" "$dir/desktop" "$dir/desktop.sha256"
 fi
+if [[ -f "$dir/gauss-update" ]]; then rm -- "$prefix/bin/gauss-update"; fi
 rm -- "$link" "$dir/sha256"
 (cd "$dir" && rm -- "${files[@]}")
 rmdir "$dir"

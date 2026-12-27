@@ -3,11 +3,15 @@ set -euo pipefail
 umask 077
 [[ $# == 0 || ( $# == 1 && $1 == --upgrade ) ]] || exit 2
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-source_dir="$here"
-if [[ ! -x "$here/gauss-keyboard" ]]; then
-    source_dir="$here/../target/release"
+if [[ -f "$here/THIRD_PARTY_NOTICES" ]]; then
+    data=$here
+    channel=standalone
+    binary="$here/gauss-keyboard"
+else
+    data=$here/../packaging
+    channel=source
+    binary="${GAUSS_BINARY:-$here/../target/release/gauss-keyboard}"
 fi
-binary="${GAUSS_BINARY:-$source_dir/gauss-keyboard}"
 [[ -f "$binary" && -x "$binary" ]] || { echo "Missing release binary" >&2; exit 1; }
 prefix="${HOME:?}/.local"
 link="$prefix/bin/gauss-keyboard"
@@ -16,13 +20,6 @@ apps="$prefix/share/applications"
 desktop="$apps/io.github.hwiorn.GaussKeyboard.desktop"
 help=$("$binary" --help)
 helper="$prefix/bin/gauss-kde"
-if [[ -f "$here/THIRD_PARTY_NOTICES" ]]; then
-    data=$here
-    channel=standalone
-else
-    data=$here/../packaging
-    channel=source
-fi
 if [[ $# == 1 ]]; then
     "$here/uninstall.sh" --verify
     [[ -f "$dir/channel" && "$(cat "$dir/channel")" == "$channel" ]] ||
@@ -52,11 +49,19 @@ install -m 755 "$data/gauss-kde" "$stage/gauss-kde"
 printf '%s\n' "$channel" > "$stage/channel"
 cp "$data/THIRD_PARTY_NOTICES" "$stage/"
 if [[ "$channel" == standalone ]]; then
+    install -m 755 "$data/gauss-update" "$stage/gauss-update"
     cp "$here/"{LICENSE-APACHE,NOTICE-GAUSS,LICENSE} "$stage/"
 else
     cp "$here/../vendor/gpui_platform_linux/"{LICENSE-APACHE,NOTICE-GAUSS} "$here/../LICENSE" "$stage/"
 fi
 (cd "$stage" && sha256sum gauss-keyboard LICENSE THIRD_PARTY_NOTICES LICENSE-APACHE NOTICE-GAUSS channel gauss-kde > sha256)
+if [[ "$channel" == standalone ]]; then
+    (cd "$stage" && sha256sum gauss-update >> sha256)
+    if [[ $# == 0 || ! -f "$dir/gauss-update" ]]; then
+        ln -sT "$dir/gauss-update" "$prefix/bin/gauss-update"
+        links+=("$prefix/bin/gauss-update")
+    fi
+fi
 if grep -Fxq 'gui: enabled' <<< "$help"; then
     [[ "$link" =~ ^/[-a-zA-Z0-9_./[:blank:]]+$ ]] || { echo "Unsafe desktop path" >&2; exit 1; }
     mkdir -p "$apps"

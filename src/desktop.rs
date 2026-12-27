@@ -52,15 +52,62 @@ fn options(normal: bool) -> WindowOptions {
     opts
 }
 pub fn run(settings: bool) -> Result<(), String> {
-    launch(settings, false)
+    launch(settings, false, false)
 }
 pub fn preview() -> Result<(), String> {
-    launch(false, true)
+    launch(false, true, false)
 }
-fn launch(settings: bool, preview: bool) -> Result<(), String> {
+fn fit(mut opts: WindowOptions, x11: bool, width: f32, height: f32) -> WindowOptions {
+    if x11 {
+        opts.kind = WindowKind::PopUp;
+        opts.titlebar = None;
+        opts.focus = false;
+    }
+    if let Some(WindowBounds::Windowed(ref mut b)) = opts.window_bounds {
+        b.size.width = b.size.width.min(px(width));
+        b.size.height = b.size.height.min(px(height));
+        let x = px(width) - b.size.width;
+        let y = px(height) - b.size.height;
+        b.origin = if x11 {
+            point(x * 0.5, y)
+        } else {
+            point(px(20.).min(x), px(20.).min(y))
+        };
+        if let WindowKind::LayerShell(ref mut layer) = opts.kind {
+            layer.exclusive_zone = Some(b.size.height);
+        }
+    }
+    opts
+}
+pub fn run_x11() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty()) {
+        return Err("X11 keyboard needs DISPLAY".into());
+    }
+    // Replace this process only: avoid opening a GPUI XIM client against our own server.
+    if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XMODIFIERS"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some())
+    {
+        let exe = std::env::current_exe().map_err(|_| "Cannot locate keyboard executable")?;
+        let e = std::process::Command::new(exe)
+            .arg("--keyboard-x11")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .env_remove("XMODIFIERS")
+            .exec();
+        return Err(format!("Cannot isolate X11 keyboard ({:?})", e.kind()));
+    }
+    launch(false, false, true)
+}
+fn launch(settings: bool, preview: bool, x11: bool) -> Result<(), String> {
     let normal = settings || preview;
     let present = |var: &str| std::env::var_os(var).is_some_and(|s| !s.is_empty());
-    display(present("WAYLAND_DISPLAY"), present("DISPLAY"), normal)?;
+    display(
+        present("WAYLAND_DISPLAY"),
+        present("DISPLAY"),
+        normal || x11,
+    )?;
     let config = if preview {
         Settings::default()
     } else {
@@ -69,7 +116,11 @@ fn launch(settings: bool, preview: bool) -> Result<(), String> {
     let backend = if normal {
         None
     } else {
-        Some(Backend::connect()?)
+        Some(if x11 {
+            Backend::connect_x11()?
+        } else {
+            Backend::connect()?
+        })
     };
     let error = Rc::new(RefCell::new(None));
     let err = error.clone();
@@ -80,7 +131,21 @@ fn launch(settings: bool, preview: bool) -> Result<(), String> {
             }
         })
         .detach();
-        let opened = cx.open_window(options(normal), move |_, cx| {
+        let mut opts = options(normal);
+        if let Some(display) = cx.primary_display() {
+            let bounds = display.bounds();
+            opts = fit(
+                opts,
+                x11,
+                bounds.size.width.into(),
+                bounds.size.height.into(),
+            );
+        } else if x11 {
+            err.replace(Some("No primary X11 display".into()));
+            cx.quit();
+            return;
+        }
+        let opened = cx.open_window(opts, move |_, cx| {
             cx.new(move |cx| Desktop::new(settings, preview, config, backend, cx))
         });
         cx.spawn(async move |cx| {
@@ -113,6 +178,7 @@ struct Desktop {
     tools: tools::Tools,
     pointer: Pointer,
     down: Option<(Instant, u64)>,
+    trail: std::collections::VecDeque<Point<Pixels>>,
 }
 impl Desktop {
     fn new(
@@ -144,6 +210,7 @@ impl Desktop {
             tools: Default::default(),
             pointer: Default::default(),
             down: None,
+            trail: Default::default(),
         };
         ui.apply();
         if ui.backend.is_some() {
@@ -155,36 +222,47 @@ impl Desktop {
             }
         }
         if ui.backend.is_some() {
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(30))
-                    .await;
-                if this
-                    .update(cx, |s, cx| {
-                        match s.poll() {
-                            Ok(true) => cx.notify(),
-                            Ok(false) => {}
-                            Err(e) => {
-                                s.voice.clear();
-                                s.tools.close(true);
-                                s.session.blur();
-                                s.backend = None;
-                                s.status = e;
+            cx.spawn(async move |this, cx| {
+                let mut interval = 30;
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(interval))
+                        .await;
+                    if this
+                        .update(cx, |s, cx| {
+                            match s.poll() {
+                                Ok(true) => cx.notify(),
+                                Ok(false) => {}
+                                Err(e) => {
+                                    s.voice.clear();
+                                    s.tools.close(true);
+                                    s.session.blur();
+                                    s.backend = None;
+                                    s.status = e;
+                                    cx.notify();
+                                }
+                            }
+                            if s.update_provider() {
                                 cx.notify();
                             }
-                        }
-                        if s.update_provider() {
-                            cx.notify();
-                        }
-                        if s.update_voice() {
-                            cx.notify();
-                        }
-                        s.backend.is_some()
-                    })
-                    .ok()
-                    != Some(true)
-                {
-                    break;
+                            if s.update_voice() {
+                                cx.notify();
+                            }
+                            interval = if !s.session.active()
+                                && !s.voice.busy()
+                                && s.session.power_saver()
+                            {
+                                150
+                            } else {
+                                30
+                            };
+                            s.backend.is_some()
+                        })
+                        .ok()
+                        != Some(true)
+                    {
+                        break;
+                    }
                 }
             })
             .detach();
@@ -193,6 +271,7 @@ impl Desktop {
     }
     fn apply(&mut self) {
         self.session.replace_settings(self.config.clone());
+        self.prefs.sync_voice(self.config.voice_enabled);
         if !self.config.clipboard_enabled {
             self.tools.close(true);
         }
@@ -223,6 +302,7 @@ impl Desktop {
     fn cancel(&mut self) {
         self.pointer.cancel(&mut self.keyboard);
         self.down = None;
+        self.trail.clear();
     }
     fn poll(&mut self) -> Result<bool, String> {
         let Some(b) = &mut self.backend else {
@@ -296,6 +376,25 @@ impl Desktop {
         Ok(())
     }
 }
+fn short_label(label: &str) -> &str {
+    match label {
+        "Shift" => "⇧",
+        "Layout" => "▤",
+        "Super" => "◆",
+        "Right" => "→",
+        "Down" => "↓",
+        "Left" => "←",
+        "Up" => "↑",
+        "Space" => "␣",
+        "Backspace" => "⌫",
+        "Enter" => "↵",
+        "Ctrl" => "⌃",
+        "Alt" => "⌥",
+        "Tab" => "⇥",
+        "Escape" => "Esc",
+        other => other,
+    }
+}
 fn cap_label(raw: &str, korean: bool, shift: bool) -> String {
     let alias = match raw {
         "Lang" => {
@@ -366,14 +465,19 @@ fn keycap(id: usize, title: String, selected: bool, dark: bool, accent: u32) -> 
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = self.config.theme.dark.unwrap_or(matches!(
+        let dark = self.config.theme.dark_for(matches!(
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ));
-        let accent = u32::from_str_radix(self.config.theme.accent.trim_start_matches('#'), 16)
-            .unwrap_or(0x5645d4);
+        let accent = self.config.theme.accent_rgb();
         let size = window.viewport_size();
         let mut root = div()
+            .font_family(self.config.theme.font.clone())
+            .opacity(if self.config.theme.contrast {
+                1.
+            } else {
+                f32::from(self.config.theme.opacity) / 100.
+            })
             .size_full()
             .flex()
             .flex_col()
@@ -381,11 +485,19 @@ impl Render for Desktop {
             .gap(px(8.))
             .bg(rgb(if dark { 0x0a1530 } else { 0xf0eeec }))
             .text_color(rgb(if dark { 0xffffff } else { 0x1a1a1a }));
+        let compact = f32::from(size.width) < 560.;
+        let padding = px(if compact { 4. } else { 12. });
         let lang = self.session.language().to_uppercase();
-        let caption = if self.settings {
+        let caption = if let Some(partial) = self.interim() {
+            partial.to_owned()
+        } else if self.settings {
             "Gauss   /   Settings".to_owned()
         } else if self.preview {
-            format!("Preview  ·  {lang}    {}{}", self.sample, self.pending)
+            if compact {
+                format!("{}{}", self.sample, self.pending)
+            } else {
+                format!("Preview  ·  {lang}    {}{}", self.sample, self.pending)
+            }
         } else if !self.session.active() {
             "Gauss   /   Waiting for text input".into()
         } else {
@@ -397,9 +509,13 @@ impl Render for Desktop {
             .w_full()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(if compact { 3. } else { 8. }))
+            .text_size(px(if compact { 13. } else { 16. }))
             .child(
                 div()
+                    .min_w(px(0.))
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .flex_1()
                     .overflow_hidden()
                     .child(if self.status.is_empty() {
@@ -420,7 +536,8 @@ impl Render for Desktop {
                 )
                 .debug_selector(|| "voice-button".into())
                 .h_full()
-                .px_3()
+                .px(padding)
+                .min_w(px(44.))
                 .on_click(cx.listener(|s, _, _, cx| {
                     if let Err(e) = s.microphone() {
                         s.status = e;
@@ -432,7 +549,8 @@ impl Render for Desktop {
                 bar = bar.child(
                     keycap(1101, "Cancel".into(), false, dark, accent)
                         .h_full()
-                        .px_3()
+                        .px(padding)
+                        .min_w(px(44.))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.voice.clear();
                             s.status.clear();
@@ -444,7 +562,8 @@ impl Render for Desktop {
                 bar = bar.child(
                     keycap(1102, "Recover".into(), false, dark, accent)
                         .h_full()
-                        .px_3()
+                        .px(padding)
+                        .min_w(px(44.))
                         .on_click(cx.listener(|s, _, _, cx| {
                             if let Err(e) = s.recover_voice() {
                                 s.status = e;
@@ -454,7 +573,11 @@ impl Render for Desktop {
                 );
             }
         }
-        if self.backend.is_some() && !self.settings && !self.voice.busy() {
+        if self.backend.is_some()
+            && !self.settings
+            && !self.voice.busy()
+            && !self.voice.has_recovery()
+        {
             bar = bar.child(
                 keycap(
                     1103,
@@ -469,7 +592,8 @@ impl Render for Desktop {
                     accent,
                 )
                 .h_full()
-                .px_3()
+                .px(padding)
+                .min_w(px(44.))
                 .on_click(cx.listener(|s, _, _, cx| {
                     if s.session.visible() {
                         s.session.hide();
@@ -481,7 +605,11 @@ impl Render for Desktop {
                 })),
             );
         }
-        if !self.settings && !self.voice.busy() && (self.preview || self.session.visible()) {
+        if !self.settings
+            && !self.voice.busy()
+            && !self.voice.has_recovery()
+            && (self.preview || self.session.visible())
+        {
             bar = bar.child(
                 keycap(
                     5000,
@@ -491,7 +619,8 @@ impl Render for Desktop {
                     accent,
                 )
                 .debug_selector(|| "gauss-tools".into())
-                .px_3()
+                .px(padding)
+                .min_w(px(44.))
                 .h_full()
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.cancel();
@@ -510,7 +639,8 @@ impl Render for Desktop {
         if self.preview {
             bar = bar.child(
                 keycap(1000, "Clear".into(), false, dark, accent)
-                    .px_3()
+                    .px(padding)
+                    .min_w(px(44.))
                     .h_full()
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.sample.clear();
@@ -521,7 +651,9 @@ impl Render for Desktop {
                     })),
             );
         }
-        if self.backend.is_some() || self.preview {
+        if (self.backend.is_some() || self.preview)
+            && !(compact && (self.voice.busy() || self.voice.has_recovery()))
+        {
             bar = bar.child(
                 keycap(
                     1001,
@@ -535,7 +667,8 @@ impl Render for Desktop {
                     dark,
                     accent,
                 )
-                .px_3()
+                .px(padding)
+                .min_w(px(44.))
                 .h_full()
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.cancel();
@@ -548,13 +681,14 @@ impl Render for Desktop {
         }
         bar = bar.child(
             keycap(1002, "Close".into(), false, dark, accent)
-                .px_3()
+                .px(padding)
+                .min_w(px(44.))
                 .h_full()
                 .on_click(|_, _, cx| cx.quit()),
         );
         root = root.child(bar);
         if self.settings {
-            return root.child(self.preferences(dark, accent, cx));
+            return root.child(self.preferences(dark, accent, f32::from(size.width), cx));
         }
         if self.backend.is_some() && !self.session.visible() {
             return root;
@@ -647,8 +781,20 @@ impl Render for Desktop {
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| cap_label(&key.label, self.session.is_korean(), shift))
             };
+            let label = if compact && !key.suggestion {
+                short_label(&label).into()
+            } else {
+                label
+            };
+            let font = if compact && label.chars().count() > 1 {
+                13.
+            } else {
+                f32::from(self.config.theme.font_size)
+            };
             let cap = keycap(i, label, self.keyboard.active(&key.label), dark, accent)
                 .absolute()
+                .text_size(px(font))
+                .whitespace_nowrap()
                 .debug_selector(|| format!("gauss-{}", key.label))
                 .overflow_hidden()
                 .rounded(px(f32::from(self.config.theme.radius)))
@@ -657,6 +803,22 @@ impl Render for Desktop {
                 .w(px((key.width - 4.).max(1.)))
                 .h(px((key.height - 4.).max(1.)));
             surface = surface.child(cap);
+        }
+        if self.config.theme.feedback {
+            let color = u32::from_str_radix(self.config.theme.trail.trim_start_matches('#'), 16)
+                .unwrap_or(accent);
+            for (n, p) in self.trail.iter().enumerate() {
+                let radius = px(2. + 5. * (n + 1) as f32 / self.trail.len() as f32);
+                surface = surface.child(
+                    div()
+                        .absolute()
+                        .left(p.x - px(8.) - radius)
+                        .top(p.y - px(60.) - radius)
+                        .size(radius * 2.)
+                        .rounded_full()
+                        .bg(rgb(color)),
+                );
+            }
         }
         surface = surface
             .on_mouse_down(
@@ -673,6 +835,11 @@ impl Render for Desktop {
                     }
                     s.status.clear();
                     s.down = Some((Instant::now(), s.generation));
+                    s.trail.clear();
+                    if s.config.theme.feedback {
+                        s.trail.push_back(e.position);
+                        cx.notify();
+                    }
                     s.keyboard.set_touch_context(
                         "display",
                         s.session.language(),
@@ -690,6 +857,12 @@ impl Render for Desktop {
             )
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if s.down.is_some() && e.pressed_button == Some(MouseButton::Left) {
+                    if s.config.theme.feedback {
+                        s.trail.push_back(e.position);
+                        while s.trail.len() > 1 + usize::from(s.config.theme.animation) / 5 {
+                            s.trail.pop_front();
+                        }
+                    }
                     s.pointer.set_selection_contact(e.modifiers.shift);
                     s.route(e.position, false);
                     cx.notify();
@@ -724,6 +897,7 @@ impl Desktop {
         let y = f32::from(p.y) - 60.;
         let actions = if released {
             self.down = None;
+            self.trail.clear();
             self.pointer.up(&mut self.keyboard, x, y, elapsed)
         } else {
             self.pointer.move_to(&mut self.keyboard, x, y, elapsed)
@@ -760,6 +934,17 @@ mod tests {
         assert!(!current(false, 23, 23));
     }
     #[test]
+    fn x11_is_explicit_and_fits_phone() {
+        let opts = super::fit(options(false), true, 360., 300.);
+        assert!(!opts.focus);
+        assert!(matches!(opts.kind, WindowKind::PopUp));
+        let Some(gpui::WindowBounds::Windowed(b)) = opts.window_bounds else {
+            panic!()
+        };
+        assert_eq!(b.size.width, gpui::px(360.));
+        assert_eq!(b.size.height, gpui::px(300.));
+    }
+    #[test]
     fn keyboard_does_not_take_focus() {
         assert!(!options(false).focus);
         assert!(matches!(
@@ -778,6 +963,12 @@ mod interaction {
     use super::cap_label;
     #[cfg(feature = "gui-tests")]
     use super::{Desktop, Modifiers, Settings, TestAppContext};
+    #[test]
+    fn compact_labels_fit() {
+        for key in ["Shift", "Layout", "Super", "Right", "Down", "Backspace"] {
+            assert!(super::short_label(key).chars().count() <= 2);
+        }
+    }
     #[test]
     fn shifted_and_plain_korean() {
         assert_eq!(cap_label("q", true, false), "ㅂ");
@@ -854,6 +1045,21 @@ mod interaction {
         });
     }
 
+    #[cfg(feature = "gui-tests")]
+    #[gpui::test]
+    fn disable_voice_rejects_stale_callbacks(cx: &mut TestAppContext) {
+        let (view, cx) =
+            cx.add_window_view(|_, cx| Desktop::new(false, true, Settings::default(), None, cx));
+        view.update(cx, |v, cx| {
+            v.config.voice_enabled = false;
+            v.apply();
+            assert!(v.microphone().is_err());
+            assert!(!v.voice.busy());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("voice-button").is_none());
+    }
     #[cfg(feature = "gui-tests")]
     #[gpui::test]
     fn preview_symbols(cx: &mut TestAppContext) {

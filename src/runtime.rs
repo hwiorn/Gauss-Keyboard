@@ -28,6 +28,9 @@ pub enum Correction {
 pub struct Session {
     settings: Settings,
     monitor: Option<system::Monitor>,
+    power: power::Power,
+    correction_key: Option<(String, String)>,
+    deferred: std::collections::VecDeque<(String, bool)>,
     #[cfg(feature = "gui")]
     kwin: Option<kwin::Adapter>,
     unidentified: bool,
@@ -62,6 +65,9 @@ impl Session {
         Self {
             korean: settings.languages.first().is_some_and(|v| v == "ko"),
             monitor: None,
+            power: power::Power::default(),
+            correction_key: None,
+            deferred: Default::default(),
             #[cfg(feature = "gui")]
             kwin: None,
             unidentified: false,
@@ -115,6 +121,7 @@ impl Session {
 
     pub fn select_profile(&mut self, manual: Option<&str>) {
         if self.allows_manual_profile() {
+            self.deferred.clear();
             self.profile = self.settings.profile(&self.app, &self.category, manual);
             if self.unidentified {
                 self.profile.dictionary.clear();
@@ -127,10 +134,12 @@ impl Session {
             }
             self.typing = dispatch::Typing::default();
             self.stamp.focus += 1;
+            self.refresh_correction();
         }
     }
 
     pub fn blur(&mut self) {
+        self.deferred.clear();
         self.target = None;
         self.unidentified = false;
         self.sensitive = false;
@@ -142,6 +151,7 @@ impl Session {
         self.app.clear();
         self.category.clear();
         self.profile = Profile::default();
+        self.refresh_correction();
     }
 
     pub fn set_locked(&mut self, value: bool) {
@@ -258,6 +268,7 @@ impl Session {
             return Edit::default();
         }
         self.korean = value;
+        self.refresh_correction();
         self.commit()
     }
 
@@ -417,3 +428,5 @@ mod system;
 mod hint;
 #[cfg(feature = "gui")]
 mod kwin;
+
+mod power;

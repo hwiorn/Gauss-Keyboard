@@ -6,6 +6,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
+xim = { version = "=0.6.0", optional = true, features = ["x11rb-server"] }
+x11rb = { version = "0.14", optional = true }
 unicode-segmentation = "1"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 zbus = { version = "5", optional = true }
@@ -22,7 +24,8 @@ gpui = { version = "=0.3.0", optional = true, default-features = false, features
 gpui_platform = { version = "=0.3.0", optional = true, default-features = false, features = ["wayland", "x11"] }
 
 [features]
-gui = ["dep:zbus", "dep:gpui", "dep:gpui_platform"]
+x11-input = ["dep:xim", "dep:x11rb"]
+gui = ["x11-input", "dep:zbus", "dep:gpui", "dep:gpui_platform"]
 gui-tests = ["gui", "gpui/test-support", "gpui_platform/test-support"]
 
 [dev-dependencies]

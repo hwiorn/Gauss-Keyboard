@@ -239,3 +239,34 @@ fn categorized_tools_clipboard_controls_and_functions() {
     assert_eq!(p.functions, ["Ctrl", "Alt", "Tab"]);
     assert!(p.set_functions("Ctrl,,Tab").is_err());
 }
+
+#[test]
+fn space_and_theme_roundtrip() {
+    let mut s = Settings::default();
+    assert!(s.theme.dark_for(true));
+    assert!(!s.theme.dark_for(false));
+    assert_eq!(s.theme.accent_rgb(), 0x5645d4);
+    s.theme.dark = Some(false);
+    assert!(!s.theme.dark_for(true));
+    s.gestures.insert("up".into(), "symbols".into());
+    for mode in ["language", "disabled", "cursor"] {
+        s.set_space_gesture(mode).unwrap();
+        assert!(s.set_space_gesture("exec").is_err());
+        let loaded = Settings::restore(&s.backup().unwrap()).unwrap();
+        assert_eq!(loaded.gestures["space"], mode);
+        assert_eq!(loaded.gestures["up"], "symbols");
+        assert_eq!(s.theme, loaded.theme);
+    }
+    s.gestures.insert("space".into(), "other".into());
+    assert!(s.validate().is_err());
+}
+#[test]
+fn correction_model_ids_are_bounded() {
+    let mut s = Settings::default();
+    for id in ["", "../../bad", "Bad", "주입", &"a".repeat(65)] {
+        s.profiles.get_mut("coding").unwrap().correction_model = Some(id.into());
+        assert!(s.validate().is_err());
+    }
+    s.profiles.get_mut("coding").unwrap().correction_model = Some("local-1_std".into());
+    assert!(s.validate().is_ok());
+}

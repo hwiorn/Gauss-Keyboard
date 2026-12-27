@@ -213,13 +213,16 @@ impl Dispatch<Context, ()> for State {
         }
     }
 }
-pub struct Backend {
+mod facade;
+pub use facade::Backend;
+
+struct Wayland {
     conn: Connection,
     queue: EventQueue<State>,
     state: State,
     started: Instant,
 }
-impl Backend {
+impl Wayland {
     pub fn capability_notice(&self) -> &'static str {
         if self.state.v2.method.is_some() {
             "Wayland v2: text and contextual edits only; shortcuts unavailable"

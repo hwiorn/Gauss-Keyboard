@@ -6,6 +6,24 @@ use std::sync::{
     Arc,
 };
 
+const TABS: [&str; 9] = [
+    "Quick",
+    "Input",
+    "Layout",
+    "Dictionary",
+    "Theme",
+    "Privacy",
+    "Backup",
+    "Voice",
+    "Profiles",
+];
+fn tab_neighbors(index: usize) -> (usize, usize) {
+    (
+        (index + TABS.len() - 1) % TABS.len(),
+        (index + 1) % TABS.len(),
+    )
+}
+
 #[derive(Default)]
 pub(super) struct Prefs {
     tab: usize,
@@ -53,6 +71,13 @@ fn provider_parts(data: &str) -> io::Result<(&str, &str)> {
     }
 }
 impl Prefs {
+    pub(super) fn sync_voice(&mut self, enabled: bool) {
+        if !enabled {
+            if let Some(token) = &self.installing {
+                token.store(true, Ordering::Release);
+            }
+        }
+    }
     pub(super) fn open_profiles(&mut self) {
         self.tab = 8;
         self.confirm = None;
@@ -183,6 +208,12 @@ enum Command {
     Manual(String),
     Theme(Option<bool>),
     Accent(&'static str),
+    Space(&'static str),
+    Family(&'static str),
+    Trail(&'static str),
+    Feedback,
+    Animation,
+    Opacity,
     Font,
     Radius,
     AddWord,
@@ -347,6 +378,9 @@ impl Desktop {
                 return Ok("Cancelling model operation".into());
             }
             Command::Download | Command::ModelFolder | Command::SelectModel => {
+                if !next.voice_enabled {
+                    return Err(invalid("Enable voice in Privacy first"));
+                }
                 if self.preview || self.prefs.installing.is_some() {
                     return Err(invalid("Not available in preview or during installation"));
                 }
@@ -376,11 +410,12 @@ impl Desktop {
                             .await;
                         if this
                             .update(cx, |s, cx| {
-                                if !s
-                                    .prefs
-                                    .installing
-                                    .as_ref()
-                                    .is_some_and(|t| Arc::ptr_eq(t, &token))
+                                if token.load(Ordering::Acquire)
+                                    || !s
+                                        .prefs
+                                        .installing
+                                        .as_ref()
+                                        .is_some_and(|t| Arc::ptr_eq(t, &token))
                                 {
                                     return false;
                                 }
@@ -408,7 +443,9 @@ impl Desktop {
                     let result = cx
                         .background_executor()
                         .spawn(async move {
-                            if select {
+                            if cancel.load(Ordering::Acquire) {
+                                Err("Model operation cancelled".into())
+                            } else if select {
                                 crate::voice::cli(&[
                                     "select".into(),
                                     crate::model::ID.into(),
@@ -449,6 +486,24 @@ impl Desktop {
             }
             Command::Theme(value) => next.theme.dark = *value,
             Command::Accent(value) => next.theme.accent = (*value).into(),
+            Command::Space(value) => next.set_space_gesture(value)?,
+            Command::Family(value) => next.theme.font = (*value).into(),
+            Command::Trail(value) => next.theme.trail = (*value).into(),
+            Command::Feedback => next.theme.feedback = !next.theme.feedback,
+            Command::Animation => {
+                next.theme.animation = if next.theme.animation >= 100 {
+                    0
+                } else {
+                    (next.theme.animation + 25).min(100)
+                }
+            }
+            Command::Opacity => {
+                next.theme.opacity = if next.theme.opacity <= 60 {
+                    100
+                } else {
+                    (next.theme.opacity - 10).max(60)
+                }
+            }
             Command::Font => {
                 next.theme.font_size = if next.theme.font_size >= 28 {
                     14
@@ -563,6 +618,7 @@ impl Desktop {
         &mut self,
         dark: bool,
         accent: u32,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let c = &self.config;
@@ -591,21 +647,17 @@ impl Desktop {
                 .items_center()
         };
         let mut tabs = row();
-        for (i, label) in [
-            "Quick",
-            "Input",
-            "Layout",
-            "Dictionary",
-            "Theme",
-            "Privacy",
-            "Backup",
-            "Voice",
-            "Profiles",
-        ]
-        .iter()
-        .enumerate()
-        {
-            tabs = tabs.child(button((*label).into(), p.tab == i, Command::Tab(i)));
+        if width < 880. {
+            let (prev, next) = tab_neighbors(p.tab);
+            tabs = tabs
+                .justify_between()
+                .child(button("‹".into(), false, Command::Tab(prev)).w(px(44.)))
+                .child(format!("{} / {} · {}", p.tab + 1, TABS.len(), TABS[p.tab]))
+                .child(button("›".into(), false, Command::Tab(next)).w(px(44.)));
+        } else {
+            for (i, label) in TABS.iter().enumerate() {
+                tabs = tabs.child(button((*label).into(), p.tab == i, Command::Tab(i)));
+            }
         }
         let mut panel = div()
             .id(("pref-page", p.tab))
@@ -694,6 +746,21 @@ impl Desktop {
                 panel = panel
                     .child("Enabled languages · first two switch with a tap")
                     .child(active);
+                let current = c
+                    .gestures
+                    .get("space")
+                    .map(String::as_str)
+                    .unwrap_or("cursor");
+                let mut gestures = row();
+                for (name, mode) in [
+                    ("Cursor", "cursor"),
+                    ("Language", "language"),
+                    ("Off", "disabled"),
+                ] {
+                    gestures =
+                        gestures.child(button(name.into(), current == mode, Command::Space(mode)));
+                }
+                panel = panel.child("Spacebar swipe").child(gestures);
                 let mut choices = row();
                 for id in &c.languages {
                     if matches!(id.as_str(), "ko" | "en" | "fr" | "it" | "es" | "pt" | "de") {
@@ -832,6 +899,15 @@ impl Desktop {
                         Command::Theme(mode),
                     ));
                 }
+                let mut fonts = row();
+                for family in ["Inter", "Noto Sans", "DejaVu Sans Mono"] {
+                    fonts = fonts.child(button(
+                        family.into(),
+                        c.theme.font == family,
+                        Command::Family(family),
+                    ));
+                }
+                let mut trails = row();
                 let mut colors = row();
                 for (label, value) in [
                     ("Violet", "#5645d4"),
@@ -839,6 +915,11 @@ impl Desktop {
                     ("Berry", "#a02e6d"),
                     ("Teal", "#196d65"),
                 ] {
+                    trails = trails.child(button(
+                        label.into(),
+                        c.theme.trail == value,
+                        Command::Trail(value),
+                    ));
                     colors = colors.child(button(
                         label.into(),
                         c.theme.accent == value,
@@ -850,6 +931,31 @@ impl Desktop {
                     .child(modes)
                     .child("Accent")
                     .child(colors)
+                    .child("Swipe trail")
+                    .child(trails)
+                    .child("Font")
+                    .child(fonts)
+                    .child(
+                        row()
+                            .child(button(
+                                format!("Opacity {}%", c.theme.opacity),
+                                false,
+                                Command::Opacity,
+                            ))
+                            .child(button(
+                                format!("Motion {}%", c.theme.animation),
+                                false,
+                                Command::Animation,
+                            ))
+                            .child(button(
+                                format!(
+                                    "Visual feedback: {}",
+                                    if c.theme.feedback { "On" } else { "Off" }
+                                ),
+                                c.theme.feedback,
+                                Command::Feedback,
+                            )),
+                    )
                     .child(
                         row()
                             .child(button(
@@ -872,7 +978,11 @@ impl Desktop {
             7 => {
                 panel =
                     panel.child("Cohere Transcribe 2 Nano · installation never starts recording");
-                if p.installing.is_some() {
+                if !c.voice_enabled {
+                    panel = panel
+                        .child("Voice is off. Enable it in Privacy before setting up a model.")
+                        .child(button("Open Privacy".into(), false, Command::Tab(5)));
+                } else if p.installing.is_some() {
                     panel =
                         panel.child(button("Cancel install".into(), false, Command::StopInstall));
                 } else {
@@ -1025,6 +1135,23 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{Change, Prefs, Settings};
+    #[test]
+    fn voice_off_cancels_install() {
+        let token = super::Arc::new(super::AtomicBool::new(false));
+        let mut p = Prefs {
+            installing: Some(token.clone()),
+            ..Default::default()
+        };
+        p.sync_voice(true);
+        assert!(!token.load(super::Ordering::Acquire));
+        p.sync_voice(false);
+        assert!(token.load(super::Ordering::Acquire));
+    }
+    #[test]
+    fn compact_tabs_wrap() {
+        assert_eq!(super::tab_neighbors(0), (8, 1));
+        assert_eq!(super::tab_neighbors(8), (7, 0));
+    }
     #[test]
     fn editor_enforces_selection() {
         let mut c = Settings::default();

@@ -13,7 +13,10 @@ touch injects one touch via the private KWin socket, not physical hardware.
 hold and hold-touch check q -> 1 after 650ms. select checks two fingers on Space,
 select-safe asserts refusal, not selection. cancel and drop check cancellation and driver disconnect without touch-up.
 kwrite edits a blank temporary file in a new user and network namespace.
-x11 requires Xvfb + xdotool for preview only.
+x11 checks settings and preview; phone resizes each to 360x300.
+xim opts a private libX11 client into @im=gauss, locale ko_KR.UTF-8.
+symbols checks that untrusted XIM targets receive no tool input.
+Run Xvfb modes sequentially with xdotool, xwininfo, xprop, and libX11.so.6.
 legacy uses baseline ca1ba968 coordinates, regression reproduces its y604
 candidate-row jump. Default expects a separate reserved candidate row,
 identical Y for q and r before and after suggestions. Evidence goes in
@@ -26,9 +29,9 @@ import sys
 import tempfile
 
 binary = Path(sys.argv[1]).resolve(strict=True)
-if sys.argv[2:] not in [[],["x11"],["legacy"],["regression"],["edit"],["qt"],["reopen"],["touch"],["hide"],["edit-safe"],["qt-safe"],["select"],["select-safe"],["cancel"],["drop"],["kwrite"],["hold"],["hold-touch"]]:
-    sys.exit("usage: nested.py /path/to/gauss-keyboard [x11|legacy|regression|edit|qt|reopen|touch|hide|edit-safe|qt-safe|select|select-safe|cancel|drop|kwrite|hold|hold-touch]")
-x11 = sys.argv[2:] == ["x11"]
+if sys.argv[2:] not in [[],["phone"],["xim"],["symbols"],["x11"],["legacy"],["regression"],["edit"],["qt"],["reopen"],["touch"],["hide"],["edit-safe"],["qt-safe"],["select"],["select-safe"],["cancel"],["drop"],["kwrite"],["hold"],["hold-touch"]]:
+    sys.exit("usage: nested.py /path/to/gauss-keyboard [phone|xim|symbols|x11|legacy|regression|edit|qt|reopen|touch|hide|edit-safe|qt-safe|select|select-safe|cancel|drop|kwrite|hold|hold-touch]")
+x11 = sys.argv[2:] in [["x11"],["phone"],["xim"],["symbols"]]
 d = Path(tempfile.mkdtemp(prefix="gauss-nested-",dir="/tmp"))
 print(d,flush=True)
 (d/"runtime").mkdir(mode=0o700)
@@ -118,6 +121,93 @@ xdotool mousemove --window "$id" 550 135 click 1
 sleep 0.5
 cp fb/Xvfb_screen0 toggled.xwd
 ''')
+    if sys.argv[2]=="phone":
+        script("preview",'''for mode in preview settings; do
+    ./gauss --"$mode" &
+    app=$!
+    sleep 3
+    id=$(xdotool search --sync --onlyvisible --pid "$app" --class gauss-keyboard | head -1)
+    test -n "$id"
+    xdotool windowsize "$id" 360 300
+    sleep 1
+    xwininfo -id "$id" >"$mode.log"
+    grep -q "Width: 360" "$mode.log" && grep -q "Height: 300" "$mode.log" || exit 1
+    cp fb/Xvfb_screen0 "$mode.xwd"
+    kill "$app"
+    wait "$app" || test "$?" = 143
+done
+''')
+    if sys.argv[2] in ("xim","symbols"):
+        script("preview",'''./gauss --keyboard-x11 &
+app=$!
+trap 'kill "$app" 2>/dev/null || true' EXIT
+sleep 3
+xprop -root XIM_SERVERS | tee server.log | grep -q "@server=gauss" || exit 1
+LANG=ko_KR.UTF-8 XMODIFIERS=@im=gauss python3 -u - >committed 2>client.log <<'PYX' &
+import ctypes as c
+import locale, os, sys
+locale.setlocale(locale.LC_ALL, "")
+x=c.CDLL("libX11.so.6")
+ptr=c.c_void_p
+for fn in ["XOpenDisplay","XOpenIM","XCreateIC","XSetLocaleModifiers"]:
+    getattr(x,fn).restype=ptr
+if not x.XSupportsLocale() or not x.XSetLocaleModifiers(b""):
+    raise RuntimeError("unsupported locale")
+d=ptr(x.XOpenDisplay(None))
+if not d: raise RuntimeError("no display")
+window=x.XCreateSimpleWindow(d,x.XDefaultRootWindow(d),1000,100,320,120,0,0,0)
+x.XSelectInput(d,window,1|(1<<21))
+x.XMapWindow(d,window)
+x.XSync(d,0)
+im=ptr(x.XOpenIM(d,None,None,None))
+if not im: raise RuntimeError("XOpenIM failed")
+ic=ptr(x.XCreateIC(im,b"inputStyle",c.c_ulong(8|0x400),b"clientWindow",c.c_ulong(window),b"focusWindow",c.c_ulong(window),None))
+if not ic: raise RuntimeError("XCreateIC failed")
+x.XSetInputFocus(d,window,2,0)
+x.XSetICFocus(ic)
+x.XSync(d,0)
+open("focused","w").close()
+e=(c.c_long*24)()
+while True:
+    x.XNextEvent(d,e)
+    if x.XFilterEvent(e,0): continue
+    kind=c.cast(e,c.POINTER(c.c_int))[0]
+    if kind==10: raise RuntimeError("focus lost")
+    if kind!=2: continue
+    b=c.create_string_buffer(512)
+    status=c.c_int()
+    n=x.Xutf8LookupString(ic,e,b,512,None,c.byref(status))
+    if n<0 or n>512: raise RuntimeError("invalid result")
+    print(n,status.value,b.raw[:n],file=sys.stderr)
+    os.write(1,b.raw[:n])
+PYX
+client=$!
+trap 'kill "$app" "$client" 2>/dev/null || true' EXIT
+sleep 2
+xwininfo -root -tree >tree.log
+cp fb/Xvfb_screen0 input.xwd
+test -f focused
+id=$(xdotool search --onlyvisible --pid "$app" --class gauss-keyboard | head -1)
+test -n "$id"
+if test "$GAUSS_TEST_GEOMETRY" = symbols; then
+    points="700:30 110:80 35:140"
+else
+    points="52:140 194:305 460:196 762:196 158:196 324:140 762:245 358:196 460:305"
+fi
+for point in $points; do
+    xdotool mousemove --window "$id" "${point%:*}" "${point#*:}" click 1
+    sleep 0.25
+    if test "$point" = 110:80; then cp fb/Xvfb_screen0 symbols.xwd; fi
+done
+sleep 0.5
+cp fb/Xvfb_screen0 result.xwd
+kill -0 "$client"
+if test "$GAUSS_TEST_GEOMETRY" = symbols; then
+    test ! -s committed
+else
+    printf 'q한글 ' | cmp - committed
+fi
+''')
     args=["xvfb-run","-a","-s",f"-screen 0 1400x960x24 -nolisten tcp -fbdir {d}/fb","dbus-run-session","--",str(d/"preview")]
 with (d/"run.log").open("w") as log:
     p=sp.run(["timeout","-k","2","16",*args],cwd=d,env=env,stdout=log,stderr=sp.STDOUT)
@@ -198,6 +288,9 @@ if not x11:
     require('commit_string("' not in second and 'preedit_string("' not in second, "Transferred first field text")
     print("KWin IME registry, activation, Hangul, focus change and layer verified")
 else:
+    if sys.argv[2]!="x11":
+        print("Verified",sys.argv[2])
+        sys.exit(0)
     first=(d/"initial.xwd").read_bytes()
     last=(d/"clicked.xwd").read_bytes()
     if not first or first==last:

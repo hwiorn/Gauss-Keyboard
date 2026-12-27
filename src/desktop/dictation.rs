@@ -17,8 +17,10 @@ enum Command {
     Denied,
 }
 
-fn operation(preview: bool, ready: bool, busy: bool, allowed: bool) -> Command {
-    if preview {
+fn operation(preview: bool, ready: bool, busy: bool, allowed: bool, enabled: bool) -> Command {
+    if !enabled {
+        Command::Denied
+    } else if preview {
         Command::Preview
     } else if busy {
         Command::Stop
@@ -32,6 +34,9 @@ fn operation(preview: bool, ready: bool, busy: bool, allowed: bool) -> Command {
 }
 fn matches_target(before: u64, now: u64, active: bool, restricted: bool) -> bool {
     before == now && active && !restricted
+}
+fn show_interim(before: u64, now: u64, active: bool, allowed: bool) -> bool {
+    matches_target(before, now, active, !allowed)
 }
 impl Dictation {
     pub(super) fn busy(&self) -> bool {
@@ -60,16 +65,33 @@ impl Drop for Dictation {
     }
 }
 impl Desktop {
+    pub(super) fn interim(&self) -> Option<&str> {
+        let target = self.voice.capture?;
+        if self.preview
+            || !self.config.voice_enabled
+            || !show_interim(
+                target.generation,
+                self.generation,
+                self.session.active(),
+                self.session.allows_local_voice(),
+            )
+        {
+            return None;
+        }
+        self.voice.worker.preview(target)
+    }
     pub(super) fn microphone(&mut self) -> Result<(), String> {
         self.poll()?;
         let v = &mut self.voice;
         let busy = v.busy() || v.worker.pending();
-        let ready = !self.preview && !busy && voice::selected_model_ready();
+        let ready =
+            self.config.voice_enabled && !self.preview && !busy && voice::selected_model_ready();
         match operation(
             self.preview,
             ready,
             busy,
             self.session.active() && self.session.allows_local_voice(),
+            self.config.voice_enabled,
         ) {
             Command::Preview => {
                 self.status = "Preview · No microphone".into();
@@ -134,6 +156,9 @@ impl Desktop {
     pub(super) fn update_voice(&mut self) -> bool {
         let v = &mut self.voice;
         if !v.busy() && !v.has_recovery() {
+            if self.session.power_saver() {
+                v.worker.release_idle();
+            }
             let _ = v.worker.poll();
             return false;
         }
@@ -145,6 +170,10 @@ impl Desktop {
             v.clear();
             return true;
         }
+        let before = v
+            .capture
+            .and_then(|target| v.worker.preview(target))
+            .map(str::to_owned);
         let mut changed = false;
         if let Some(target) = v.capture {
             if !matches_target(
@@ -207,7 +236,7 @@ impl Desktop {
                 }
             }
         }
-        changed
+        changed || before.as_deref() != v.capture.and_then(|target| v.worker.preview(target))
     }
 }
 #[cfg(test)]
@@ -215,11 +244,22 @@ mod tests {
     use super::*;
     #[test]
     fn setup_and_preview_never_record() {
-        assert_eq!(operation(false, false, false, true), Command::Settings);
-        assert_eq!(operation(true, true, false, true), Command::Preview);
-        assert_eq!(operation(false, true, false, false), Command::Denied);
-        assert_eq!(operation(false, true, true, true), Command::Stop);
-        assert_eq!(operation(false, true, false, true), Command::Start);
+        assert_eq!(operation(false, true, false, true, false), Command::Denied);
+        assert_eq!(
+            operation(false, false, false, true, true),
+            Command::Settings
+        );
+        assert_eq!(operation(true, true, false, true, true), Command::Preview);
+        assert_eq!(operation(false, true, false, false, true), Command::Denied);
+        assert_eq!(operation(false, true, true, true, true), Command::Stop);
+        assert_eq!(operation(false, true, false, true, true), Command::Start);
+    }
+    #[test]
+    fn interim_is_not_shown_after_focus_change() {
+        assert!(!show_interim(17, 18, true, true));
+        assert!(!show_interim(17, 17, false, true));
+        assert!(!show_interim(17, 17, true, false));
+        assert!(show_interim(17, 17, true, true));
     }
     #[test]
     fn stale_and_locked_targets_do_not_receive_voice() {

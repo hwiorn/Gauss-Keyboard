@@ -13,6 +13,7 @@ use std::{
 };
 
 const USAGE: &str = "Usage: gauss-keyboard <command>
+  --keyboard-x11             Open an opt-in XIM keyboard for X11 apps (gui feature)
   --keyboard | --settings   Open the keyboard or settings (gui feature)
   --preview                 Open a standalone keyboard preview (gui feature)
   --export-pack ID | --compose-pack FILE keys | --chord-pack FILE keys
@@ -29,7 +30,9 @@ const USAGE: &str = "Usage: gauss-keyboard <command>
 
 #[cfg(feature = "gui")]
 fn desktop(mode: &str) -> Result<(), String> {
-    if mode == "--preview" {
+    if mode == "--keyboard-x11" {
+        gauss_keyboard::desktop::run_x11()
+    } else if mode == "--preview" {
         gauss_keyboard::desktop::preview()
     } else {
         gauss_keyboard::desktop::run(mode == "--settings")
@@ -86,6 +89,13 @@ fn run(args: &[&str]) -> Result<Option<String>, String> {
                 "disabled"
             }
         ),
+        // These routes bypass the local catalog CLI. Check the switch before
+        // opening PCM, installing signal handlers, or staging any model.
+        ["--voice", "download" | "import-nano" | "stream", ..]
+            if !load_settings()?.voice_enabled =>
+        {
+            return Err("Voice disabled".into())
+        }
         ["--voice", "download"] | ["--voice", "import-nano", _] => {
             let source = args.get(2).map(Path::new);
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -127,7 +137,9 @@ fn run(args: &[&str]) -> Result<Option<String>, String> {
         }
         ["--version"] => concat!("gauss-keyboard ", env!("CARGO_PKG_VERSION")).to_owned(),
         ["--diagnose"] => platform::diagnose().map_err(|err| format!("Wayland: {err}"))?,
-        ["--keyboard"] | ["--settings"] | ["--preview"] => return desktop(args[0]).map(|_| None),
+        ["--keyboard"] | ["--keyboard-x11"] | ["--settings"] | ["--preview"] => {
+            return desktop(args[0]).map(|_| None)
+        }
         ["--export-settings"] => load_settings()?
             .backup()
             .map_err(|e| format!("Settings: {}", e.kind()))?,

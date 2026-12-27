@@ -70,7 +70,57 @@ fn emit(out: &mut impl Write, (start, end): (u64, u64)) -> io::Result<()> {
     out.flush()
 }
 
-fn process(vad: &mut SileroVad, mut pcm: impl Read, mut out: impl Write) -> io::Result<()> {
+struct Report {
+    live: bool,
+    sent: Option<u64>,
+}
+
+impl Report {
+    fn new(live: bool) -> Self {
+        Self { live, sent: None }
+    }
+
+    fn update(
+        &mut self,
+        out: &mut impl Write,
+        gate: &Gate,
+        segment: Option<(u64, u64)>,
+    ) -> io::Result<()> {
+        if !self.live {
+            return match segment {
+                Some(pair) => emit(out, pair),
+                None => Ok(()),
+            };
+        }
+        let (start, end, last) = if let Some((start, end)) = segment {
+            (self.sent.take().unwrap_or(start), end, true)
+        } else {
+            let Some(onset) = gate.onset else {
+                return Ok(());
+            };
+            let start = self
+                .sent
+                .unwrap_or_else(|| onset.saturating_sub(PAD).max(gate.boundary));
+            // Do not publish speculative trailing padding. A terminal update
+            // may be empty if the last confirmed slice reaches EOF exactly.
+            if gate.voiced < MIN_VOICE || gate.last_voice < start + MIN_VOICE {
+                return Ok(());
+            }
+            self.sent = Some(gate.last_voice);
+            (start, gate.last_voice, false)
+        };
+        writeln!(out, "{{\"start\":{start},\"end\":{end},\"final\":{last}}}")?;
+        out.flush()
+    }
+}
+
+fn process(
+    vad: &mut SileroVad,
+    mut pcm: impl Read,
+    mut out: impl Write,
+    live: bool,
+) -> io::Result<()> {
+    let mut report = Report::new(live);
     let mut gate = Gate::default();
     loop {
         let mut bytes = [0u8; FRAME * 2];
@@ -98,14 +148,11 @@ fn process(vad: &mut SileroVad, mut pcm: impl Read, mut out: impl Write) -> io::
         if !(0.0..=1.0).contains(&probability) {
             return Err(io::Error::other("invalid speech probability"));
         }
-        if let Some(segment) = gate.push(probability, (used / 2) as u64) {
-            emit(&mut out, segment)?;
-        }
+        let segment = gate.push(probability, (used / 2) as u64);
+        report.update(&mut out, &gate, segment)?;
     }
-    if let Some(segment) = gate.finish() {
-        emit(&mut out, segment)?;
-    }
-    Ok(())
+    let segment = gate.finish();
+    report.update(&mut out, &gate, segment)
 }
 
 fn load_model(path: &Path) -> Result<SileroVad, &'static str> {
@@ -139,13 +186,18 @@ fn load_model(path: &Path) -> Result<SileroVad, &'static str> {
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let path = match args.as_slice() {
+    let live = args.last().is_some_and(|arg| arg == "--live");
+    let path = match &args[..args.len() - usize::from(live)] {
         [] => Path::new("builtin"),
         [flag, path] if flag == "--model" => Path::new(path),
-        _ => return Err("usage: gauss-vad [--model builtin|/path/to/silero_vad.bin]".into()),
+        _ => {
+            return Err(
+                "usage: gauss-vad [--model builtin|/path/to/silero_vad.bin] [--live]".into(),
+            )
+        }
     };
     let mut model = load_model(path)?;
-    process(&mut model, io::stdin().lock(), io::stdout().lock()).map_err(|e| e.to_string())
+    process(&mut model, io::stdin().lock(), io::stdout().lock(), live).map_err(|e| e.to_string())
 }
 
 fn main() -> ExitCode {

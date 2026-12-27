@@ -100,14 +100,20 @@ fn get(dir: &Path, id: &str) -> Result<(PathBuf, String), String> {
     Ok((p, lang))
 }
 pub fn cli(args: &[String]) -> Result<String, String> {
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if !crate::settings::Settings::load()
+        .map_err(|_| "Invalid settings")?
+        .voice_enabled
+    {
+        return if args == ["status"] {
+            Ok("disabled".into())
+        } else {
+            Err("Voice disabled".into())
+        };
+    }
     let dir = root()?;
     let selected = dir.join("selected");
-    let enabled = crate::settings::Settings::load()
-        .map_err(|_| "Invalid settings")?
-        .voice_enabled;
-    let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["status"] if !enabled => return Ok("disabled".into()),
         ["install", id, lang, file] if token(id) && token(lang) && *id != crate::model::ID => {
             fs::create_dir_all(&dir).map_err(|_| "Cannot create model directory")?;
             let path = dir.join(format!("{id}.model"));
@@ -137,9 +143,6 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             return Ok(format!("ready: {id} {lang}"));
         }
         _ => (),
-    }
-    if !enabled {
-        return Err("Voice disabled".into());
     }
     let mut id = String::new();
     match regular(&selected, 96).and_then(|f| f.take(97).read_to_string(&mut id)) {

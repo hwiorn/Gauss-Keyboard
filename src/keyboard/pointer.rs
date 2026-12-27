@@ -3,6 +3,7 @@ use super::{Action, Key, Keyboard, LayoutMode, Panel, SpaceGesture, MODS};
 const HOLD_MS: u64 = 450;
 const SLOP: f32 = 8.;
 const FLICK: f32 = 18.;
+const LANGUAGE_SWIPE: f32 = 32.;
 
 #[derive(Default)]
 pub struct Pointer(Option<Stroke>);
@@ -20,6 +21,7 @@ struct Stroke {
     moved: bool,
     handled: bool,
     selection_contact: bool,
+    space_gesture: SpaceGesture,
     mode: LayoutMode,
     glide_pad: bool,
     panel: Option<(bool, Panel)>,
@@ -58,6 +60,7 @@ impl Pointer {
                 moved: false,
                 handled: false,
                 selection_contact: false,
+                space_gesture: k.space_gesture,
                 mode: k.mode,
                 glide_pad: k.glide_pad,
                 panel,
@@ -91,7 +94,7 @@ impl Pointer {
         let Some(s) = self.0.as_mut() else {
             return vec![];
         };
-        if s.mode != k.mode || s.glide_pad != k.glide_pad {
+        if s.mode != k.mode || s.glide_pad != k.glide_pad || s.space_gesture != k.space_gesture {
             self.cancel(k);
             return vec![];
         }
@@ -110,6 +113,10 @@ impl Pointer {
         }
         match key.label.as_str() {
             "Space" => {
+                // Non-cursor modes wait for release so a reversed or canceled stroke is inert.
+                if s.space_gesture != SpaceGesture::Cursor {
+                    return vec![];
+                }
                 if now_ms.saturating_sub(s.start) >= HOLD_MS {
                     k.hold("Space", true);
                     s.handled = true;
@@ -121,9 +128,6 @@ impl Pointer {
                         steps.1.saturating_sub(s.steps.1),
                     );
                     s.steps = steps;
-                    if k.space_gesture == SpaceGesture::Language && s.handled {
-                        return vec![];
-                    }
                     s.handled = true;
                     return k.space_drag(delta.0, delta.1, s.selection_contact);
                 }
@@ -155,6 +159,21 @@ impl Pointer {
         };
         let key = &s.keys[s.origin];
         let end = k.locate(&s.keys, s.width, s.height, x, y);
+        if !key.suggestion && key.label == "Space" && s.space_gesture != SpaceGesture::Cursor {
+            if s.handled {
+                return vec![];
+            }
+            let dx = (x - s.x).abs();
+            if s.space_gesture == SpaceGesture::Language
+                && dx >= LANGUAGE_SWIPE
+                && dx > 1.5 * (y - s.y).abs()
+            {
+                return vec![Action::SwitchLanguage];
+            }
+            if s.moved || now_ms.saturating_sub(s.start) >= HOLD_MS {
+                return vec![];
+            }
+        }
         if s.handled {
             if key.label == "Backspace" {
                 actions.extend(k.finish_delete(false));
@@ -415,4 +434,59 @@ fn two_finger_selection_is_temporary_sticky_selection_is_independent() {
     p.down(&k, 1000., 500., x, y, 900);
     p.cancel(&mut k);
     assert!(p.up(&mut k, x, y, 950).is_empty());
+}
+
+#[test]
+fn space_modes_do_not_fire_before_release_or_after_cancel() {
+    let mut k = Keyboard::default();
+    let key = k
+        .keys(1000., 500.)
+        .into_iter()
+        .find(|p| p.label == "Space")
+        .unwrap();
+    let x = key.x + key.width / 2.;
+    let y = key.y + key.height / 2.;
+    let mut p = Pointer::default();
+    k.configure_gestures(&[("space".into(), "language".into())].into());
+    p.down(&k, 1000., 500., x, y, 100);
+    for delta in [16., 38., -64.] {
+        assert!(p.move_to(&mut k, x + delta, y, 150).is_empty());
+    }
+    assert_eq!(p.up(&mut k, x - 64., y, 200), [Action::SwitchLanguage]);
+    assert!(p.up(&mut k, x - 64., y, 210).is_empty());
+    for (dx, dy) in [(22., 0.), (40., 55.), (0., -80.)] {
+        p.down(&k, 1000., 500., x, y, 100);
+        assert!(p.up(&mut k, x + dx, y + dy, 150).is_empty());
+    }
+    p.down(&k, 1000., 500., x, y, 100);
+    p.move_to(&mut k, x + 90., y, 150);
+    p.cancel(&mut k);
+    assert!(p.up(&mut k, x + 90., y, 180).is_empty());
+    p.down(&k, 1000., 500., x, y, 100);
+    k.configure_gestures(&[("space".into(), "cursor".into())].into());
+    assert!(p.up(&mut k, x + 90., y, 180).is_empty());
+}
+
+#[test]
+fn disabled_space_does_not_select_or_start_trackpad_and_still_taps() {
+    let mut k = Keyboard::default();
+    k.configure_gestures(&[("space".into(), "disabled".into())].into());
+    k.selecting = true;
+    let key = k
+        .keys(1000., 500.)
+        .into_iter()
+        .find(|p| p.label == "Space")
+        .unwrap();
+    let x = key.x + key.width / 2.;
+    let y = key.y + key.height / 2.;
+    let mut p = Pointer::default();
+    p.down(&k, 1000., 500., x, y, 100);
+    p.set_selection_contact(true);
+    assert!(p.move_to(&mut k, x + 80., y, 650).is_empty());
+    assert!(!k.trackpad);
+    assert!(p.up(&mut k, x + 80., y, 670).is_empty());
+    p.down(&k, 1000., 500., x, y, 700);
+    assert_eq!(p.up(&mut k, x, y, 800), [Action::Text(" ".into())]);
+    k.configure_gestures(&[("space".into(), "unknown".into())].into());
+    assert_eq!(k.space_gesture, SpaceGesture::Cursor);
 }

@@ -1,0 +1,148 @@
+#!/usr/bin/python3 -I
+"""Explicit, standalone-only stable release updates. Never invoked automatically."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+GH = "/usr/bin/gh"
+REPO = "hwiorn/Gauss-Keyboard"
+RECEIPT = ("gauss-keyboard", "LICENSE", "THIRD_PARTY_NOTICES", "LICENSE-APACHE",
+           "NOTICE-GAUSS", "channel", "gauss-kde", "gauss-update")
+DESKTOP = "io.github.hwiorn.GaussKeyboard.desktop"
+ARCHIVE = (set(RECEIPT) - {"channel"}) | {"install.sh", "uninstall.sh", DESKTOP}
+MIB = 1024 ** 2
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def installed_version():
+    prefix = Path.home() / ".local"
+    root = prefix / "share/gauss-keyboard/standalone"
+    require(not root.is_symlink() and Path(__file__).resolve() == root / "gauss-update"
+            and all(not p.is_symlink() and p.is_file() for p in root.iterdir())
+            and (root / "channel").read_bytes() == b"standalone\n", "not a standalone install")
+    for name in ("gauss-keyboard", "gauss-kde", "gauss-update"):
+        link = prefix / "bin" / name
+        require(link.is_symlink() and link.readlink() == root / name, "wrong installation link")
+    for files, receipt in [(RECEIPT, "sha256"), (("desktop",), "desktop.sha256")]:
+        if receipt == "desktop.sha256" and not (root / "desktop").exists():
+            continue
+        expected = ""
+        for name in files:
+            with (root / name).open("rb") as data:
+                expected += hashlib.file_digest(data, "sha256").hexdigest() + "  " + name + "\n"
+        require((root / receipt).read_text() == expected, "installation changed")
+    return version(root / "gauss-keyboard")
+
+
+def version(path):
+    output = subprocess.check_output([path, "--version"], text=True, timeout=10)
+    require(output.startswith("gauss-keyboard "), "unexpected executable")
+    return "v" + output.removeprefix("gauss-keyboard ").strip()
+
+
+def stable(tag):
+    require(isinstance(tag, str) and re.fullmatch(r"v[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag),
+            "expected a stable release >= v1.0.0")
+    return tuple(map(int, tag[1:].split(".")))
+
+
+class GitHubRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        require(newurl.startswith("https://release-assets.githubusercontent.com/"), "unsafe redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url, limit):
+    opener = urllib.request.build_opener(GitHubRedirect)
+    with opener.open(url, timeout=30) as response:
+        data = response.read(limit + 1)
+    require(0 < len(data) <= limit, "invalid response size")
+    return data
+
+
+def release_asset(release, name, limit):
+    tag = release["tag_name"]
+    assets = [item for item in release["assets"] if item["name"] == name]
+    require(len(assets) == 1, "missing or ambiguous asset")
+    data = fetch(f"https://github.com/{REPO}/releases/download/{tag}/{name}", limit)
+    require(assets[0]["digest"] == "sha256:" + hashlib.sha256(data).hexdigest(), "bad release digest")
+    return data
+
+
+def unpack(blob, directory):
+    pending = ARCHIVE.copy()
+    remaining = 512 * MIB
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r|gz") as archive:
+        for entry in archive:
+            if entry.name == "." and entry.isdir():
+                continue
+            name = entry.name.removeprefix("./")
+            require(entry.isfile() and name in pending and 0 <= entry.size <= remaining, "unsafe archive")
+            pending.remove(name)
+            remaining -= entry.size
+            path = directory / name
+            with archive.extractfile(entry) as source, path.open("xb") as dest:
+                shutil.copyfileobj(source, dest)
+            if name in ("gauss-keyboard", "install.sh", "uninstall.sh"):
+                path.chmod(0o700)
+    require(not pending, "incomplete archive")
+
+
+def install(release):
+    arch = platform.machine()
+    require(arch in ("x86_64", "aarch64"), "unsupported architecture")
+    tag = release["tag_name"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        name = f"gauss-keyboard-linux-{arch}.tar.gz"
+        package = root / name
+        bundle = root / "provenance.jsonl"
+        blob = release_asset(release, name, 200 * MIB)
+        package.write_bytes(blob)
+        bundle.write_bytes(release_asset(release, bundle.name, 4 * MIB))
+        subprocess.run([GH, "attestation", "verify", package, "--bundle", bundle,
+                        "--repo", REPO, "--source-ref", f"refs/tags/{tag}",
+                        "--signer-workflow", f"{REPO}/.github/workflows/release.yml",
+                        "--deny-self-hosted-runners"], timeout=90, check=True, cwd=root,
+                       env={"HOME": tmp, "PATH": "/usr/bin:/bin", "GH_NO_UPDATE_NOTIFIER": "1",
+                            "GH_PROMPT_DISABLED": "1"}, stdout=subprocess.DEVNULL)
+        unpack(blob, root)
+        require(version(root / "gauss-keyboard") == tag, "version mismatch")
+        subprocess.run([root / "install.sh", "--upgrade"], check=True, cwd=root,
+                       env={"HOME": str(Path.home()), "PATH": "/usr/bin:/bin"})
+
+
+def main(args):
+    checking = args == ["check"]
+    require(checking or (len(args) == 3 and args[0] == "install" and args[2] == "--confirm"),
+            "usage: gauss-update check | gauss-update install vX.Y.Z --confirm")
+    current = stable(installed_version())
+    release = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases/latest", 2 * MIB))
+    require(release["draft"] is False and release["prerelease"] is False, "not a stable release")
+    tag = release["tag_name"]
+    newer = stable(tag) > current
+    if checking:
+        return f"available {tag}" if newer else "current"
+    require(newer and tag == args[1], "release changed or not newer")
+    install(release)
+    return f"installed {tag}"
+
+
+if __name__ == "__main__":
+    try:
+        print(main(sys.argv[1:]))
+    except (ValueError, OSError, KeyError, TypeError, tarfile.TarError, subprocess.SubprocessError) as exc:
+        sys.exit(f"Update refused: {exc}")

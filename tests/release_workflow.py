@@ -13,6 +13,21 @@ class ReleaseWorkflow(unittest.TestCase):
         self.workflow = yaml.load(Path(".github/workflows/release.yml").read_text(), Loader=yaml.BaseLoader)
         self.jobs = self.workflow["jobs"]
 
+    def test_tag_only_provenance_and_audits(self):
+        job = self.jobs["attest"]
+        self.assertEqual(job["if"], "github.event_name == 'push' && github.ref_type == 'tag'")
+        self.assertEqual(job["needs"], "recipes")
+        self.assertEqual(job["permissions"]["id-token"], "write")
+        self.assertEqual(job["permissions"]["attestations"], "write")
+        self.assertIn("actions/attest@", str(job))
+        self.assertIn("bundle-path", str(job))
+        self.assertIn("provenance.jsonl", str(self.jobs["draft"]))
+        build = self.jobs["build"]["steps"]
+        self.assertEqual(build[0]["with"]["fetch-depth"], "0")
+        for command in ("tests/packaging_update.py", "tests/acceptance_trace.py",
+                        "tests/distribution_audit.py", "scripts/audit-distribution.py"):
+            self.assertIn(command, str(build))
+
     def test_release_policy(self):
         gate = self.jobs["build"]["steps"][1]["run"]
         for event, ref, version, ok in [
@@ -91,7 +106,7 @@ class ReleaseWorkflow(unittest.TestCase):
                          {"ubuntu-24.04": "x86_64", "ubuntu-24.04-arm": "aarch64"})
         draft = self.jobs["draft"]
         self.assertEqual(draft["if"], "github.event_name == 'push' && github.ref_type == 'tag'")
-        self.assertEqual(draft["needs"], "recipes")
+        self.assertEqual(draft["needs"], "attest")
         self.assertEqual(self.jobs["recipes"]["needs"], "build")
         self.assertIn("packaging/recipes.py", self.jobs["recipes"]["steps"][2]["run"])
         self.assertIn("--draft", draft["steps"][-1]["run"])

@@ -159,3 +159,45 @@ fn inferred_profile_cannot_authorize_private_features() {
     assert!(!s.allows_tools());
     assert!(s.provider_target().is_none());
 }
+
+#[test]
+fn saver_preserves_input_and_defers_personal_learning() {
+    use crate::keyboard::Action::*;
+    let mut s = Session::default();
+    s.focus(1, "document", "editor", false);
+    s.set_korean(false);
+    assert!(!s.power_saver());
+    s.power.set(true);
+    assert!(s.power_saver());
+    let (mut text, mut pending) = (String::new(), String::new());
+    s.dispatch(Text("keybaord ".into()), None, &mut text, &mut pending)
+        .unwrap();
+    s.dispatch(Glide("keuyboaard".into()), None, &mut text, &mut pending)
+        .unwrap();
+    assert_eq!(text, "keyboard keyboard");
+    s.record("gaussdeferred", false);
+    assert!(!s.suggest("gaussdef").contains(&"gaussdeferred".to_string()));
+    s.power.set(false);
+    s.flush_deferred();
+    assert!(s.suggest("gaussdef").contains(&"gaussdeferred".to_string()));
+}
+
+#[test]
+fn configured_correction_model_obeys_privacy_and_power() {
+    let mut settings = Settings::default();
+    settings.profiles.insert(
+        "editor".into(),
+        Profile {
+            correction_model: Some("demo".into()),
+            ..Default::default()
+        },
+    );
+    let mut s = Session::new(settings);
+    s.focus(1, "editor", "chat", false);
+    assert_eq!(s.correction_choice(), Some("demo"));
+    s.power.set(true);
+    assert_eq!(s.correction_choice(), None);
+    s.power.set(false);
+    s.focus(2, "editor", "chat", true);
+    assert_eq!(s.correction_choice(), None);
+}

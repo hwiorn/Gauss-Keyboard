@@ -1,4 +1,6 @@
 use super::{local, Target};
+#[path = "live.rs"]
+mod live;
 use std::{
     env,
     io::{Read, Write},
@@ -40,6 +42,7 @@ enum Input {
 #[derive(Default)]
 struct Control {
     stop: AtomicBool,
+    preview: Mutex<Option<(Target, String)>>,
     cancel: AtomicBool,
 }
 impl Control {
@@ -147,7 +150,8 @@ impl Server {
         Ok(text)
     }
 }
-fn capture(control: Arc<Control>) -> Result<Vec<u8>> {
+type Feed<'a> = &'a mut dyn FnMut(Vec<u8>) -> Result<()>;
+fn capture(control: Arc<Control>, mut sink: Option<Feed<'_>>) -> Result<Vec<u8>> {
     control.check()?;
     if control.stop.load(Ordering::Acquire) {
         return Err("Stopped before recording".into());
@@ -167,10 +171,28 @@ fn capture(control: Arc<Control>) -> Result<Vec<u8>> {
     };
     let _watch = proc.watch(control.clone(), true);
     let mut audio = Vec::new();
-    reader
-        .take((super::MAX_AUDIO * 2 + 1) as u64)
-        .read_to_end(&mut audio)
-        .map_err(|_| "Capture failed")?;
+    let mut source = reader.take((super::MAX_AUDIO * 2 + 1) as u64);
+    let mut buf = [0; 3200];
+    let mut total = 0;
+    loop {
+        let n = source.read(&mut buf).map_err(|_| "Capture failed")?;
+        if n == 0 {
+            break;
+        }
+        control.check()?;
+        total += n;
+        if total > super::MAX_AUDIO * 2 || !n.is_multiple_of(2) {
+            return Err("Invalid PCM frame".into());
+        }
+        if let Some(send) = sink.as_mut() {
+            send(buf[..n].to_vec())?;
+        } else {
+            audio.extend_from_slice(&buf[..n]);
+        }
+    }
+    if total == 0 {
+        return Err("No audio captured".into());
+    }
     let status = proc
         .child
         .lock()
@@ -210,7 +232,7 @@ fn execute(
     let audio = match input {
         Input::Microphone => {
             let ctrl = control.clone();
-            thread::spawn(move || capture(ctrl))
+            thread::spawn(move || capture(ctrl, None))
         }
         #[cfg(test)]
         Input::Pcm(bytes) => thread::spawn(move || Ok(bytes)),
@@ -256,13 +278,39 @@ type Cache = Arc<Mutex<Option<(Server, Instant)>>>;
 pub struct Worker {
     active: Option<(Arc<Control>, Receiver<Update>)>,
     cache: Cache,
+    live_cache: live::Cache,
+    view: Option<(Target, String)>,
     deferred: Option<(Target, String, Instant)>,
 }
 impl Worker {
+    pub fn release_idle(&mut self) {
+        if !self.pending() {
+            self.cache = Cache::default();
+            self.live_cache = live::Cache::default();
+        }
+    }
     pub fn pending(&self) -> bool {
         self.active.is_some()
     }
     pub fn start(&mut self, target: Target) -> Result<()> {
+        if target.sensitive {
+            return Err("Sensitive input".into());
+        }
+        let (model, lang) = local::selected()?;
+        let executable = env::current_exe().map_err(|_| "No program directory")?;
+        let vad = executable.with_file_name("gauss-vad");
+        self.start_live(
+            target,
+            Input::Microphone,
+            Config {
+                runner: executable.with_file_name("gauss-asr"),
+                model,
+                lang,
+                vad: vad.is_file().then_some(vad),
+            },
+        )
+    }
+    pub fn start_batch(&mut self, target: Target) -> Result<()> {
         if target.sensitive {
             return Err("Sensitive input".into());
         }
@@ -314,6 +362,9 @@ impl Worker {
     }
     pub fn poll(&mut self) -> Option<Update> {
         self.expire(Instant::now());
+        if let Ok(view) = self.active.as_ref()?.0.preview.try_lock() {
+            self.view = view.clone();
+        }
         let update = match self.active.as_ref()?.1.try_recv() {
             Ok(event) => event,
             Err(TryRecvError::Empty) => return None,
@@ -321,6 +372,7 @@ impl Worker {
         };
         if matches!(update, Update::Failed(_) | Update::Done) {
             self.active = None;
+            self.view = None;
         }
         Some(update)
     }
@@ -335,8 +387,17 @@ impl Worker {
         }
         self.deferred = None;
         self.cache = Cache::default();
+        self.live_cache = live::Cache::default();
+        self.view = None;
     }
     fn expire(&mut self, now: Instant) {
+        if let Ok(mut c) = self.live_cache.try_lock() {
+            if c.as_ref()
+                .is_some_and(|(_, t)| now.saturating_duration_since(*t) >= TTL)
+            {
+                c.take();
+            }
+        }
         if self
             .deferred
             .as_ref()

@@ -150,3 +150,147 @@ exec sleep 5"#,
         .unwrap();
     assert!(status.success());
 }
+
+use gauss_keyboard::voice::stream::{with_vad, Session, Update};
+use std::{
+    path::Path,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+#[test]
+fn live_events_before_eof_and_repeated_warm_sessions() {
+    let s = Sandbox::new();
+    let model = s.0.path().join("model");
+    let r = s.runner(r#"echo '{"kind":"ready"}'
+for i in 0 1; do
+ test "$(dd bs=8 count=1 iflag=fullblock status=none | od -An -v -tx1 | tr -d ' \n')" = 0400000001020304
+ echo "{\"kind\":\"partial\",\"samples\":$((i*2+2)),\"utterance\":$i,\"delta\":\"ok\",\"preview\":\"pending\"}"
+ test "$(dd bs=4 count=1 iflag=fullblock status=none | od -An -v -tx1 | tr -d ' \n')" = 00000000
+ echo "{\"kind\":\"final\",\"samples\":$((i*2+2)),\"utterance\":$i,\"delta\":\"!\",\"preview\":\"\"}"
+done
+exec cat >/dev/null"#);
+    let mut live = Session::open(Path::new(&r), &model, "ko").unwrap();
+    for _ in 0..2 {
+        assert!(live.matches(Path::new(&r), &model, "ko"));
+        assert!(!live.matches(Path::new(&r), &model, "en"));
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(vec![1, 2, 3, 4])).unwrap();
+        let mut held = Some(tx);
+        let mut ready = 0;
+        let mut text = String::new();
+        let start = Instant::now();
+        live.listen(
+            rx,
+            || start.elapsed() > Duration::from_secs(3),
+            |ev| {
+                match ev {
+                    Update::Ready {} => ready += 1,
+                    Update::Partial { delta, preview, .. } => {
+                        text += &delta;
+                        assert_eq!(preview, "pending");
+                        drop(held.take());
+                    }
+                    Update::Final { delta, .. } => text += &delta,
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(ready, 1);
+        assert_eq!(text, "ok!");
+    }
+    fs::rename(&model, s.0.path().join("old")).unwrap();
+    fs::write(&model, b"payload").unwrap();
+    assert!(!live.matches(Path::new(&r), &model, "ko"));
+}
+
+#[test]
+fn live_capture_cancels_during_load_and_rejects_malformed_input() {
+    let s = Sandbox::new();
+    let model = s.0.path().join("model");
+    for data in [vec![], vec![1], vec![0; 960_002]] {
+        let r = s.runner("echo '{\"kind\":\"ready\"}'\nexec cat >/dev/null");
+        let mut live = Session::open(Path::new(&r), &model, "ko").unwrap();
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(data)).unwrap();
+        drop(tx);
+        let start = Instant::now();
+        assert!(live
+            .listen(rx, || start.elapsed() > Duration::from_secs(2), |_| Ok(()))
+            .is_err());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!live.matches(Path::new(&r), &model, "ko"));
+    }
+    let r = s.runner("exec sleep 5");
+    let mut live = Session::open(Path::new(&r), &model, "ko").unwrap();
+    let (_tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    assert!(live
+        .listen(
+            rx,
+            || start.elapsed() > Duration::from_millis(70),
+            |_| panic!("must not publish")
+        )
+        .is_err());
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn live_vad_forwards_only_authorized_ranges_before_eof() {
+    let s = Sandbox::new();
+    let r = s.runner(
+        r#"test "$1" = --model && test "$2" = builtin
+dd bs=8 count=1 iflag=fullblock status=none >/dev/null
+echo '{"start":1,"end":2,"final":false}'
+echo '{"start":2,"end":3,"final":true}'
+cat >/dev/null
+exit 0"#,
+    );
+    let (tx, rx) = mpsc::channel();
+    let (out, result) = mpsc::sync_channel(4);
+    let join = std::thread::spawn(move || with_vad(Path::new(&r), rx, || false, out));
+    tx.send(Ok(vec![1, 2, 3, 4, 5, 6, 7, 8])).unwrap();
+    for chunk in [vec![3, 4], vec![5, 6], vec![]] {
+        assert_eq!(
+            result
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap(),
+            chunk
+        );
+    }
+    drop(tx);
+    join.join().unwrap().unwrap();
+}
+
+#[test]
+fn live_vad_fails_closed_on_overrun_overlap_gap_or_unfinished_speech() {
+    let s = Sandbox::new();
+    let first = r#"{"start":0,"end":2,"final":false}"#;
+    for (windows, accepted) in [
+        (r#"{"start":0,"end":5,"final":true}"#.into(), false),
+        (r#"{"start":0,"end":0,"final":true}"#.into(), false),
+        (
+            format!("{first}\n{{\"start\":1,\"end\":3,\"final\":true}}"),
+            true,
+        ),
+        (
+            format!("{first}\n{{\"start\":3,\"end\":4,\"final\":true}}"),
+            true,
+        ),
+        (first.to_owned(), true),
+    ] {
+        let r = s.runner(&format!("cat >/dev/null\nprintf '%s\\n' '{windows}'"));
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(vec![1, 2, 3, 4, 5, 6, 7, 8])).unwrap();
+        drop(tx);
+        let (out, result) = mpsc::sync_channel(6);
+        assert!(with_vad(Path::new(&r), rx, || false, out).is_err());
+        if accepted {
+            assert_eq!(result.recv().unwrap().unwrap(), vec![1, 2, 3, 4]);
+        }
+        assert!(result.recv().unwrap().is_err());
+        assert!(result.recv().is_err());
+    }
+}

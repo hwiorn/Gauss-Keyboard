@@ -84,6 +84,8 @@ fn reject_invalid_or_disabled_before_capture() {
     )
     .unwrap();
     assert!(!f.run(&["pcm", "ko", "pcm", &r]).status.success());
+    assert!(!f.run(&["install", "off", "ko", "model"]).status.success());
+    assert!(!f.run(&["select", "x"]).status.success());
 }
 #[test]
 fn segment_ranges_use_samples_and_reject_overlap() {
