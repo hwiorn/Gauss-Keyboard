@@ -99,6 +99,20 @@ impl GaussMobileEngine {
         true
     }
 
+    fn set_data_dir(&mut self, dir: &str) -> bool {
+        let path = std::path::Path::new(dir);
+        if dir.is_empty() || !path.is_absolute() {
+            return false;
+        }
+        self.session
+            .enable_personal_at(path.join("personal.json"))
+            .is_ok()
+    }
+
+    fn reset_calibration(&mut self) {
+        self.keyboard.reset_calibration();
+    }
+
     fn key_rows(&self, shifted: bool) -> String {
         catalog::key_rows_json(&self.locale, &self.layout, shifted)
     }
@@ -603,4 +617,29 @@ pub unsafe extern "C" fn gauss_mobile_openmoa_drag(
         into_c_string(engine.openmoa_drag(consonant, dirs))
     }))
     .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`; `dir_utf8` must be a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_set_data_dir(
+    ptr: *mut GaussMobileEngine,
+    dir_utf8: *const c_char,
+) -> bool {
+    let Some(engine) = ptr.as_mut() else {
+        return false;
+    };
+    let Some(dir) = str_arg(dir_utf8) else {
+        return false;
+    };
+    catch_unwind(AssertUnwindSafe(|| engine.set_data_dir(dir))).unwrap_or(false)
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_reset_calibration(ptr: *mut GaussMobileEngine) {
+    if let Some(engine) = ptr.as_mut() {
+        let _ = catch_unwind(AssertUnwindSafe(|| engine.reset_calibration()));
+    }
 }

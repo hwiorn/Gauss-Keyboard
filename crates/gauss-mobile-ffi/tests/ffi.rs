@@ -497,3 +497,40 @@ fn korean_unmatched_noisy_swipe_never_dumps_garbage_jamo() {
         gauss_mobile_free(eng);
     }
 }
+
+#[test]
+fn data_dir_persistence_calibration_reset_and_sensitive_suppression() {
+    let unique = std::env::temp_dir().join(format!("gauss-mobile-ffi-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&unique);
+    std::fs::create_dir_all(&unique).unwrap();
+
+    unsafe {
+        // Null/relative path rejected
+        assert!(!gauss_mobile_set_data_dir(ptr::null_mut(), ptr::null()));
+        gauss_mobile_reset_calibration(ptr::null_mut());
+
+        let eng = gauss_mobile_new();
+        let rel = CString::new("relative/dir").unwrap();
+        assert!(!gauss_mobile_set_data_dir(eng, rel.as_ptr()));
+
+        let dir_c = CString::new(unique.to_str().unwrap()).unwrap();
+        assert!(gauss_mobile_set_data_dir(eng, dir_c.as_ptr()));
+
+        // Reset calibration succeeds safely
+        gauss_mobile_reset_calibration(eng);
+
+        // Typing in sensitive mode must not persist secrets or expose suggestions
+        gauss_mobile_set_sensitive(eng, true);
+        let secret = CString::new("supersecretpass ").unwrap();
+        let ev = take_json(gauss_mobile_key(eng, secret.as_ptr()));
+        assert!(ev["suggestions"].as_array().unwrap().is_empty());
+
+        gauss_mobile_free(eng);
+    }
+
+    let personal_file = unique.join("personal.json");
+    if let Ok(contents) = std::fs::read_to_string(&personal_file) {
+        assert!(!contents.contains("supersecretpass"));
+    }
+    let _ = std::fs::remove_dir_all(&unique);
+}

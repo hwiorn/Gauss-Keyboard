@@ -66,6 +66,12 @@ char *gauss_mobile_pick_candidate(GaussMobileEngine *ptr, uintptr_t index);
 /** OpenMoa 8-way directional drag (e.g. consonant="r", dirs="R" -> "가"). Free with gauss_mobile_string_free. */
 char *gauss_mobile_openmoa_drag(GaussMobileEngine *ptr, const char *consonant_utf8, const char *dirs_utf8);
 
+/** Enable offline personal dictionary persistence inside an absolute app-private directory. Returns true on success. */
+bool gauss_mobile_set_data_dir(GaussMobileEngine *ptr, const char *dir_utf8);
+
+/** Reset adaptive per-key touch calibration state. */
+void gauss_mobile_reset_calibration(GaussMobileEngine *ptr);
+
 /** Free a string returned by gauss_mobile_* functions. Safe to call with NULL. */
 void gauss_mobile_string_free(char *str_ptr);
 

@@ -95,6 +95,10 @@ class GaussKeyboardView(context: Context) : View(context) {
     private var activeLayoutId: String = "dubeolsik"
     private var shiftState: ShiftState = ShiftState.OFF
     private var symbolLayer: SymbolLayer = SymbolLayer.ALPHA
+    private var hapticsEnabled: Boolean = true
+    private var showFlickSubLabels: Boolean = true
+    private var swipeEnabled: Boolean = true
+    private var heightMultiplier: Float = 1.0f
     private var lastShiftTapMs: Long = 0L
 
     private val placedKeys = mutableListOf<PlacedKey>()
@@ -149,6 +153,10 @@ class GaussKeyboardView(context: Context) : View(context) {
         split: Boolean,
         oneHand: Int,
         tier: SizeTier,
+        haptics: Boolean = true,
+        flickSubs: Boolean = true,
+        swipe: Boolean = true,
+        heightScale: Float = 1.0f,
     ) {
         alphaRows = keyRows
         activeLayoutId = layoutId
@@ -158,6 +166,10 @@ class GaussKeyboardView(context: Context) : View(context) {
         splitMode = split
         oneHandMode = oneHand
         sizeTier = tier
+        hapticsEnabled = haptics
+        showFlickSubLabels = flickSubs
+        swipeEnabled = swipe
+        heightMultiplier = heightScale.coerceIn(0.8f, 1.25f)
         layoutKeys(width, height)
         requestLayout()
         invalidate()
@@ -201,7 +213,7 @@ class GaussKeyboardView(context: Context) : View(context) {
             SizeTier.TABLET -> dp(56f)
             SizeTier.MEDIUM -> dp(52f)
             SizeTier.PHONE -> dp(48f)
-        }
+        } * heightMultiplier
         val desiredH = (totalRows * rowHeight + dp(18f)).toInt()
         setMeasuredDimension(w, resolveSize(desiredH, heightMeasureSpec))
     }
@@ -394,7 +406,7 @@ class GaussKeyboardView(context: Context) : View(context) {
             }
             canvas.drawRoundRect(pk.rect, radius, radius, keyPaint)
 
-            if (pk.spec.sub.isNotEmpty() && pk.spec.role == "char") {
+            if (showFlickSubLabels && pk.spec.sub.isNotEmpty() && pk.spec.role == "char") {
                 subPaint.color = subColor
                 canvas.drawText(
                     pk.spec.sub,
@@ -486,7 +498,9 @@ class GaussKeyboardView(context: Context) : View(context) {
                 // Strict rect hit inside tray margins so dead-space clicks don't fire random keys
                 val hit = placedKeys.firstOrNull { it.rect.contains(x, y) } ?: hitKey(x, y) ?: return true
 
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (hapticsEnabled) {
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                }
 
                 if (strokes.values.any { it.mode == GestureMode.SPACE_TRACKPAD }) {
                     invalidate()
@@ -587,7 +601,7 @@ class GaussKeyboardView(context: Context) : View(context) {
                             }
                         }
 
-                        role == "char" && symbolLayer == SymbolLayer.ALPHA && !stroke.committedEarly -> {
+                        role == "char" && swipeEnabled && symbolLayer == SymbolLayer.ALPHA && !stroke.committedEarly -> {
                             val curKey = placedKeys.firstOrNull { it.rect.contains(x, y) }
                             if (curKey != null && curKey.spec.role == "char" && curKey.spec.token != stroke.swipeKeys.lastOrNull()) {
                                 val dist = hypot(dxTotal, dyTotal)

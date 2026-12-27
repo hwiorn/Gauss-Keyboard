@@ -34,7 +34,7 @@ impl Session {
         self.enable_personal_at(home.join("gauss/personal.json"))
     }
 
-    pub(super) fn enable_personal_at(&mut self, path: PathBuf) -> Result<(), String> {
+    pub fn enable_personal_at(&mut self, path: PathBuf) -> Result<(), String> {
         if self.writer.is_some() {
             return Err("Personal storage already open".into());
         }

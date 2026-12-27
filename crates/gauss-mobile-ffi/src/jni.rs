@@ -7,9 +7,9 @@ use crate::{
     gauss_mobile_backspace, gauss_mobile_commit, gauss_mobile_free, gauss_mobile_key,
     gauss_mobile_key_rows, gauss_mobile_list_layouts, gauss_mobile_list_locales, gauss_mobile_new,
     gauss_mobile_openmoa_drag, gauss_mobile_pick_candidate, gauss_mobile_reset,
-    gauss_mobile_set_category, gauss_mobile_set_layout, gauss_mobile_set_locale,
-    gauss_mobile_set_sensitive, gauss_mobile_string_free, gauss_mobile_swipe, gauss_mobile_tap,
-    GaussMobileEngine,
+    gauss_mobile_reset_calibration, gauss_mobile_set_category, gauss_mobile_set_data_dir,
+    gauss_mobile_set_layout, gauss_mobile_set_locale, gauss_mobile_set_sensitive,
+    gauss_mobile_string_free, gauss_mobile_swipe, gauss_mobile_tap, GaussMobileEngine,
 };
 use std::{
     ffi::{c_char, c_void, CStr, CString},
@@ -392,4 +392,39 @@ pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_openmoaDrag(
         cstring_to_jstring(env, raw)
     }))
     .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null) and `handle` a valid engine handle.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_setDataDir(
+    env: *mut JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    dir: JString,
+) -> JBoolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(c_dir) = jstring_to_cstring(env, dir) else {
+            return JNI_FALSE;
+        };
+        if gauss_mobile_set_data_dir(handle_to_ptr(handle), c_dir.as_ptr()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }))
+    .unwrap_or(JNI_FALSE)
+}
+
+/// # Safety
+/// `handle` must be 0 or a valid engine handle.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_resetCalibration(
+    _env: *mut JNIEnv,
+    _class: JClass,
+    handle: JLong,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        gauss_mobile_reset_calibration(handle_to_ptr(handle));
+    }));
 }

@@ -1,5 +1,7 @@
 package com.gausskeyboard
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -21,25 +23,22 @@ import kotlin.math.min
 /**
  * Responsive Android InputMethodService backed by pure-Rust libgauss_mobile_ffi.so
  * and the iOS/iPadOS-grade GaussKeyboardView Canvas surface.
- * 43 locales, 28 layouts, ?123/#+= symbol layers, swipe/glide, OpenMoa 8-way drag,
- * spacebar trackpad + 2nd-finger selection, zero C++ runtime.
+ * Includes Phase 2: offline personal persistence, GaussPrefs, per-app profiles,
+ * opt-in privacy-aware ClipboardManager, and inline Emoji/Snippets/Clipboard drawer.
  */
 class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener {
-    private data class LocaleEntry(
-        val id: String,
-        val name: String,
-        val rtl: Boolean,
-        val mode: String,
-    )
-
-    private data class LayoutEntry(
-        val id: String,
-        val name: String,
-        val category: String,
-    )
+    private data class LocaleEntry(val id: String, val name: String, val rtl: Boolean, val mode: String)
+    private data class LayoutEntry(val id: String, val name: String, val category: String)
+    private data class ClipItem(val text: String, var pinned: Boolean = false)
 
     private enum class LayoutPosture { DOCKED, SPLIT, ONE_HAND_LEFT, ONE_HAND_RIGHT }
-    private enum class DrawerMode { NONE, LOCALES, LAYOUTS }
+    private enum class DrawerMode { NONE, LOCALES, LAYOUTS, TOOLS }
+    private enum class ToolsTab { EMOJI, SNIPPETS, CLIPBOARD }
+
+    private lateinit var prefs: GaussPrefs
+    private var clipboardManager: ClipboardManager? = null
+    private val clipHistory = mutableListOf<ClipItem>()
+    private var lastCalibrationResetAt: Long = 0L
 
     private var engineHandle: Long = 0L
     private var locales: List<LocaleEntry> = emptyList()
@@ -53,30 +52,67 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     private var ctrlActive: Boolean = false
     private var altActive: Boolean = false
     private var isSensitiveField: Boolean = false
+    private var isCodingApp: Boolean = false
     private var posture: LayoutPosture = LayoutPosture.DOCKED
     private var drawerMode: DrawerMode = DrawerMode.NONE
+    private var toolsTab: ToolsTab = ToolsTab.EMOJI
     private var activeSuggestions: List<String> = emptyList()
     private var statusOverride: String = ""
 
     private var rootLayout: LinearLayout? = null
-    private var accessoryWrapper: LinearLayout? = null
     private var accessoryBar: LinearLayout? = null
     private var codingWrapper: LinearLayout? = null
     private var codingStrip: LinearLayout? = null
     private var drawerContainer: LinearLayout? = null
     private var keyboardView: GaussKeyboardView? = null
 
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (!::prefs.isInitialized || !prefs.clipboardHistoryEnabled || isSensitiveField) return@OnPrimaryClipChangedListener
+        val cm = clipboardManager ?: return@OnPrimaryClipChangedListener
+        val clip = cm.primaryClip ?: return@OnPrimaryClipChangedListener
+        if (clip.itemCount == 0) return@OnPrimaryClipChangedListener
+        val extras = clip.description.extras
+        if (extras != null && extras.getBoolean("android.content.extra.IS_SENSITIVE", false)) {
+            return@OnPrimaryClipChangedListener
+        }
+        val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
+        if (text.isEmpty() || text.length > 512) return@OnPrimaryClipChangedListener
+        val existing = clipHistory.indexOfFirst { it.text == text }
+        if (existing >= 0) {
+            val item = clipHistory.removeAt(existing)
+            clipHistory.add(0, item)
+        } else {
+            clipHistory.add(0, ClipItem(text))
+            while (clipHistory.size > 20) {
+                val dropIdx = clipHistory.indexOfLast { !it.pinned }
+                if (dropIdx >= 0) clipHistory.removeAt(dropIdx) else break
+            }
+        }
+        if (drawerMode == DrawerMode.TOOLS && toolsTab == ToolsTab.CLIPBOARD) {
+            rebuildDrawer()
+        }
+    }
+
     /** Never cover the underlying app with Android's fullscreen extract EditText box. */
     override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onCreate() {
         super.onCreate()
+        prefs = GaussPrefs(this)
+        lastCalibrationResetAt = prefs.calibrationResetAt
         engineHandle = GaussNative.create()
+        if (engineHandle != 0L) {
+            GaussNative.setDataDir(engineHandle, filesDir.absolutePath)
+        }
         loadCatalogs()
         applyActiveLocaleAndLayout()
+
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipListener)
     }
 
     override fun onDestroy() {
+        clipboardManager?.removePrimaryClipChangedListener(clipListener)
         if (engineHandle != 0L) {
             GaussNative.destroy(engineHandle)
             engineHandle = 0L
@@ -135,7 +171,6 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         root.addView(kbd, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         rootLayout = root
-        accessoryWrapper = accWrap
         accessoryBar = accBar
         codingWrapper = codWrap
         codingStrip = coding
@@ -149,6 +184,12 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         if (engineHandle == 0L || info == null) return
+
+        // Sync pending calibration reset triggered from Settings
+        if (prefs.calibrationResetAt > lastCalibrationResetAt) {
+            GaussNative.resetCalibration(engineHandle)
+            lastCalibrationResetAt = prefs.calibrationResetAt
+        }
 
         val inputClass = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
@@ -165,25 +206,31 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         isSensitiveField = isPassword || noLearning
         GaussNative.setSensitive(engineHandle, isSensitiveField)
 
+        val pkg = info.packageName?.lowercase().orEmpty()
+        isCodingApp = CODING_PACKAGES.any { pkg.contains(it) }
         val category = when {
+            isCodingApp -> "coding"
             inputClass == InputType.TYPE_CLASS_NUMBER || inputClass == InputType.TYPE_CLASS_PHONE -> "number"
             variation == InputType.TYPE_TEXT_VARIATION_URI -> "url"
             variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
                 variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> "email"
+            MAIL_PACKAGES.any { pkg.contains(it) } -> "mail"
+            CHAT_PACKAGES.any { pkg.contains(it) } -> "chat"
             else -> "text"
         }
         GaussNative.setCategory(engineHandle, category)
         symbolLayer = if (category == "number") GaussKeyboardView.SymbolLayer.NUM_SYM else GaussKeyboardView.SymbolLayer.ALPHA
         activeSuggestions = emptyList()
         statusOverride = ""
+        if (isSensitiveField && drawerMode == DrawerMode.TOOLS && toolsTab == ToolsTab.CLIPBOARD) {
+            drawerMode = DrawerMode.NONE
+        }
         applyActiveLocaleAndLayout()
         rebuildAll()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        if (engineHandle != 0L) {
-            GaussNative.reset(engineHandle)
-        }
+        if (engineHandle != 0L) GaussNative.reset(engineHandle)
         shiftState = GaussKeyboardView.ShiftState.OFF
         symbolLayer = GaussKeyboardView.SymbolLayer.ALPHA
         ctrlActive = false
@@ -214,14 +261,12 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     }
 
     override fun onLiteralText(text: String) {
-        if (engineHandle != 0L) {
-            applyEvent(GaussNative.commit(engineHandle))
-        }
+        if (engineHandle != 0L) applyEvent(GaussNative.commit(engineHandle))
         currentInputConnection?.commitText(text, 1)
     }
 
     override fun onSwipe(path: String) {
-        if (engineHandle == 0L) return
+        if (engineHandle == 0L || !prefs.swipeEnabled) return
         applyEvent(GaussNative.swipe(engineHandle, path))
     }
 
@@ -298,7 +343,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         requestHideSelf(0)
     }
 
-    // --- Catalog & Layout State ---
+    // --- Catalog & State ---
 
     private fun currentSizeTier(): GaussKeyboardView.SizeTier {
         val widthDp = resources.configuration.screenWidthDp
@@ -471,9 +516,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                 if (idx > 0) {
                     centerStrip.addView(
                         View(this).apply { setBackgroundColor(divColor) },
-                        LinearLayout.LayoutParams(dp(1), dp(18)).apply {
-                            setMargins(dp(4), 0, dp(4), 0)
-                        },
+                        LinearLayout.LayoutParams(dp(1), dp(18)).apply { setMargins(dp(4), 0, dp(4), 0) },
                     )
                 }
                 val btn = TextView(this).apply {
@@ -483,9 +526,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                     gravity = Gravity.CENTER
                     setPadding(dp(8), dp(4), dp(8), dp(4))
                     setOnClickListener {
-                        if (engineHandle != 0L) {
-                            applyEvent(GaussNative.pickCandidate(engineHandle, idx))
-                        }
+                        if (engineHandle != 0L) applyEvent(GaussNative.pickCandidate(engineHandle, idx))
                     }
                 }
                 centerStrip.addView(btn, LinearLayout.LayoutParams(0, dp(34), 1f))
@@ -494,9 +535,14 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             val locName = locales.firstOrNull { it.id == currentLocale }?.name ?: currentLocale
             val layName = layouts.firstOrNull { it.id == currentLayout }?.name ?: currentLayout
             val info = if (currentLocale == "ko") "$locName · $layName" else locName
+            val suffix = when {
+                isSensitiveField -> " · Private"
+                isCodingApp -> " · Code"
+                else -> ""
+            }
             centerStrip.addView(
                 TextView(this).apply {
-                    text = if (isSensitiveField) "$info · Private" else info
+                    text = "$info$suffix"
                     setTextColor(muted)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     gravity = Gravity.CENTER
@@ -508,6 +554,12 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         val iconBg = Color.parseColor(if (dark) "#2C2C2E" else "#ADB3BC")
         val activeBg = Color.parseColor(if (dark) "#0A84FF" else "#007AFF")
 
+        bar.addView(
+            makeIconChip("☺", if (drawerMode == DrawerMode.TOOLS) activeBg else iconBg, if (drawerMode == DrawerMode.TOOLS) Color.WHITE else ink) {
+                drawerMode = if (drawerMode == DrawerMode.TOOLS) DrawerMode.NONE else DrawerMode.TOOLS
+                rebuildAll()
+            },
+        )
         bar.addView(
             makeIconChip("🌐", if (drawerMode == DrawerMode.LOCALES) activeBg else iconBg, if (drawerMode == DrawerMode.LOCALES) Color.WHITE else ink) {
                 drawerMode = if (drawerMode == DrawerMode.LOCALES) DrawerMode.NONE else DrawerMode.LOCALES
@@ -531,7 +583,8 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         val strip = codingStrip ?: return
         val wrap = codingWrapper ?: return
         strip.removeAllViews()
-        if (currentSizeTier() != GaussKeyboardView.SizeTier.TABLET || drawerMode != DrawerMode.NONE) {
+        val showCoding = (currentSizeTier() == GaussKeyboardView.SizeTier.TABLET && prefs.codingRowEnabled) || isCodingApp
+        if (!showCoding || drawerMode != DrawerMode.NONE) {
             wrap.visibility = View.GONE
             return
         }
@@ -573,10 +626,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                 stateListAnimator = null
                 setOnClickListener { action() }
             }
-            strip.addView(
-                btn,
-                LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(3), 0, dp(3), 0) },
-            )
+            strip.addView(btn, LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
     }
 
@@ -595,11 +645,40 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         val itemBg = Color.parseColor(if (dark) "#2C2C2E" else "#FFFFFF")
         val activeBg = Color.parseColor(if (dark) "#0A84FF" else "#007AFF")
         val ink = Color.parseColor(if (dark) "#F9FAFB" else "#111827")
+        val muted = Color.parseColor(if (dark) "#9CA3AF" else "#4B5563")
 
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ergonomicBarWidthPx(), dp(240)).apply {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ergonomicBarWidthPx(), dp(245)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
+        }
+
+        if (drawerMode == DrawerMode.TOOLS) {
+            val tabs = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(4), dp(2), dp(4), dp(6))
+            }
+            val tabDefs = listOf(
+                ToolsTab.EMOJI to "이모지",
+                ToolsTab.SNIPPETS to "상용구",
+                ToolsTab.CLIPBOARD to "클립보드",
+            )
+            for ((tab, title) in tabDefs) {
+                val sel = toolsTab == tab
+                tabs.addView(
+                    makeDrawerItem(title, if (sel) activeBg else itemBg, if (sel) Color.WHITE else ink) {
+                        toolsTab = tab
+                        rebuildDrawer()
+                    },
+                    LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(3), 0, dp(3), 0) },
+                )
+            }
+            container.addView(tabs)
+        }
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val cols = when (currentSizeTier()) {
@@ -640,10 +719,88 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                     grid.addView(row)
                 }
             }
+            DrawerMode.TOOLS -> when (toolsTab) {
+                ToolsTab.EMOJI -> {
+                    val emojiCols = if (currentSizeTier() == GaussKeyboardView.SizeTier.PHONE) 6 else 8
+                    COMMON_EMOJI.chunked(emojiCols).forEach { chunk ->
+                        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                        for (em in chunk) {
+                            row.addView(
+                                makeDrawerItem(em, itemBg, ink, textSp = 20f) { onLiteralText(em) },
+                                LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) },
+                            )
+                        }
+                        grid.addView(row)
+                    }
+                }
+                ToolsTab.SNIPPETS -> {
+                    for (sn in prefs.snippets) {
+                        grid.addView(
+                            makeDrawerItem(sn, itemBg, ink) {
+                                onLiteralText(sn)
+                                drawerMode = DrawerMode.NONE
+                                rebuildAll()
+                            },
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
+                                setMargins(dp(4), dp(3), dp(4), dp(3))
+                            },
+                        )
+                    }
+                }
+                ToolsTab.CLIPBOARD -> {
+                    if (isSensitiveField) {
+                        grid.addView(infoNotice("보안 입력란에서는 클립보드가 차단됩니다.", muted))
+                    } else if (!prefs.clipboardHistoryEnabled) {
+                        grid.addView(infoNotice("클립보드 기록이 꺼져 있습니다. Gauss 설정에서 켤 수 있습니다.", muted))
+                    } else if (clipHistory.isEmpty()) {
+                        grid.addView(infoNotice("복사된 항목이 없습니다.", muted))
+                    } else {
+                        grid.addView(
+                            makeDrawerItem("클립보드 전체 삭제", Color.parseColor(if (dark) "#3A2525" else "#FEE2E2"), Color.parseColor(if (dark) "#FCA5A5" else "#B91C1C")) {
+                                clipHistory.clear()
+                                rebuildDrawer()
+                            },
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                                setMargins(dp(4), dp(2), dp(4), dp(6))
+                            },
+                        )
+                        val sorted = clipHistory.sortedByDescending { it.pinned }
+                        for (item in sorted) {
+                            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                            val preview = if (item.text.length > 42) "${item.text.take(42)}…" else item.text
+                            row.addView(
+                                makeDrawerItem(preview, itemBg, ink) {
+                                    onLiteralText(item.text)
+                                    drawerMode = DrawerMode.NONE
+                                    rebuildAll()
+                                },
+                                LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(4), dp(3), dp(3), dp(3)) },
+                            )
+                            row.addView(
+                                makeDrawerItem(if (item.pinned) "📌" else "○", if (item.pinned) activeBg else itemBg, if (item.pinned) Color.WHITE else ink) {
+                                    item.pinned = !item.pinned
+                                    rebuildDrawer()
+                                },
+                                LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(0, dp(3), dp(4), dp(3)) },
+                            )
+                            grid.addView(row)
+                        }
+                    }
+                }
+            }
             DrawerMode.NONE -> Unit
         }
         scroll.addView(grid)
-        drawer.addView(scroll)
+        container.addView(scroll)
+        drawer.addView(container)
+    }
+
+    private fun infoNotice(msg: String, color: Int): TextView = TextView(this).apply {
+        text = msg
+        setTextColor(color)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        gravity = Gravity.CENTER
+        setPadding(dp(16), dp(32), dp(16), dp(32))
     }
 
     private fun refreshKeyboardSurface() {
@@ -663,6 +820,10 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             split = tier == GaussKeyboardView.SizeTier.TABLET && posture == LayoutPosture.SPLIT,
             oneHand = oneHand,
             tier = tier,
+            haptics = prefs.hapticsEnabled,
+            flickSubs = prefs.flickSubLabels,
+            swipe = prefs.swipeEnabled && !isSensitiveField && !isCodingApp,
+            heightScale = prefs.heightMultiplier(),
         )
     }
 
@@ -722,18 +883,16 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             minimumWidth = 0
             minimumHeight = 0
             stateListAnimator = null
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(34)).apply {
-                setMargins(dp(4), 0, 0, 0)
-            }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(34)).apply { setMargins(dp(4), 0, 0, 0) }
             setOnClickListener { onClick() }
         }
 
-    private fun makeDrawerItem(label: String, bg: Int, fg: Int, onClick: () -> Unit): Button =
+    private fun makeDrawerItem(label: String, bg: Int, fg: Int, textSp: Float = 12f, onClick: () -> Unit): Button =
         Button(this).apply {
             text = label
             isAllCaps = false
             setTextColor(fg)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
             background = roundedPill(bg, 6f)
             setPadding(dp(6), dp(2), dp(6), dp(2))
             minimumWidth = 0
@@ -747,6 +906,17 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
     private fun dp(v: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+
+    companion object {
+        private val CODING_PACKAGES = listOf("termux", "spck", "acode", "vim", "vscode", "github", "gitlab")
+        private val MAIL_PACKAGES = listOf("gmail", "mail", "outlook", "k9", "thunderbird")
+        private val CHAT_PACKAGES = listOf("kakao", "telegram", "whatsapp", "slack", "discord", "signal", "messenger")
+        private val COMMON_EMOJI = listOf(
+            "😀", "😂", "🥰", "😎", "🤔", "🙏", "👍", "🔥",
+            "❤️", "✨", "🎉", "👏", "🙌", "😊", "😢", "😅",
+            "🚀", "💻", "⌨️", "📱", "✅", "⚡", "🎯", "📌",
+        )
+    }
 }
 
 /** Native bridge matching crates/gauss-mobile-ffi JNI symbols (Java_com_gausskeyboard_GaussNative_*). */
@@ -761,6 +931,8 @@ object GaussNative {
     external fun setLayout(handle: Long, layout: String): Boolean
     external fun setSensitive(handle: Long, sensitive: Boolean)
     external fun setCategory(handle: Long, category: String)
+    external fun setDataDir(handle: Long, dir: String): Boolean
+    external fun resetCalibration(handle: Long)
     external fun tap(handle: Long, x: Float, y: Float, width: Float, height: Float): String?
     external fun key(handle: Long, key: String): String?
     external fun swipe(handle: Long, path: String): String?
