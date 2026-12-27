@@ -1,0 +1,6371 @@
+{
+  "schema_version": 2,
+  "topic": "Gauss Keyboard 1.0",
+  "source": "docs/interviews/2026-12-27-gauss.md",
+  "requirements": [
+    {
+      "id": "REQ-AI-1",
+      "title": "제공자 선택",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ai-1",
+      "observation": {
+        "given": "현재 입력란과 로컬·BYOK 설정",
+        "when": "음성·교정·예측을 개별 설정",
+        "then": "외부 전송 기본 꺼짐, 기능별 동의 후 로컬 또는 사용자 키 제공자 사용"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_1_input_classes",
+            "cases": [
+              "현재 입력란과 로컬·BYOK 설정 / 음성·교정·예측을 개별 설정",
+              "제공자 선택 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_1_state_order",
+            "cases": [
+              "음성·교정·예측을 개별 설정 직후",
+              "권한 변경 후 재요청 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_1_dependency_failure",
+            "cases": [
+              "음성·교정·예측을 개별 설정 도중 장애 주입: 키 만료·할당량 초과·연결 단절"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_1_trust_boundary",
+            "cases": [
+              "비밀번호·인증번호 입력란 시 제공자 선택",
+              "일반 세션에서 제공자 선택"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_1_cost",
+            "cases": [
+              "음성·교정·예측을 개별 설정 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 외부 전송 기본 꺼짐, 기능별 동의 후 로컬 또는 사용자 키 제공자 사용"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_1_reach",
+            "cases": [
+              "음성·교정·예측을 개별 설정 → 외부 전송 기본 꺼짐, 기능별 동의 후 로컬 또는 사용자 키 제공자 사용"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 현재 입력란과 로컬·BYOK 설정"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-AI-2",
+      "title": "문맥 범위",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ai-2",
+      "observation": {
+        "given": "현재 입력란과 로컬·BYOK 설정",
+        "when": "앱별 실시간 문맥 범위 변경",
+        "then": "로컬과 BYOK 모두 없음·선택·커서 주변 중 설정된 범위만 사용, 별도 허용 시 제공 가능한 현재 입력란 전체까지"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_2_input_classes",
+            "cases": [
+              "현재 입력란과 로컬·BYOK 설정 / 앱별 실시간 문맥 범위 변경",
+              "문맥 범위 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_2_state_order",
+            "cases": [
+              "앱별 실시간 문맥 범위 변경 직후",
+              "권한 변경 후 재요청 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_2_dependency_failure",
+            "cases": [
+              "앱별 실시간 문맥 범위 변경 도중 장애 주입: 키 만료·할당량 초과·연결 단절"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_2_trust_boundary",
+            "cases": [
+              "비밀번호·인증번호 입력란 시 문맥 범위",
+              "일반 세션에서 문맥 범위"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_2_cost",
+            "cases": [
+              "앱별 실시간 문맥 범위 변경 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 로컬과 BYOK 모두 없음·선택·커서 주변 중 설정된 범위만 사용, 별도 허용 시 제공 가능한 현재 입력란 전체까지"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_2_reach",
+            "cases": [
+              "앱별 실시간 문맥 범위 변경 → 로컬과 BYOK 모두 없음·선택·커서 주변 중 설정된 범위만 사용, 별도 허용 시 제공 가능한 현재 입력란 전체까지"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 현재 입력란과 로컬·BYOK 설정"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-AI-3",
+      "title": "민감 입력",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ai-3",
+      "observation": {
+        "given": "현재 입력란과 로컬·BYOK 설정",
+        "when": "민감한 입력란에 문자열 입력",
+        "then": "외부 전송 및 개인화 학습 차단"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_3_input_classes",
+            "cases": [
+              "비밀번호와 OTP",
+              "현재 입력란과 로컬·BYOK 설정 / 민감한 입력란에 문자열 입력",
+              "민감 입력 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_3_state_order",
+            "cases": [
+              "일반 필드에서 비밀 필드로 변경",
+              "민감한 입력란에 문자열 입력 직후",
+              "권한 변경 후 재요청 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_3_dependency_failure",
+            "cases": [
+              "정보 부족 시 전송 여부 점검",
+              "민감한 입력란에 문자열 입력 도중 장애 주입: 키 만료·할당량 초과·연결 단절"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_3_trust_boundary",
+            "cases": [
+              "외부 API 요청 및 학습 0건",
+              "비밀번호·인증번호 입력란 시 민감 입력",
+              "일반 세션에서 민감 입력"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_3_cost",
+            "cases": [
+              "민감한 입력란에 문자열 입력 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 외부 전송 및 개인화 학습 차단"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_3_reach",
+            "cases": [
+              "민감한 입력란에 문자열 입력 → 외부 전송 및 개인화 학습 차단"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 현재 입력란과 로컬·BYOK 설정"
+          }
+        }
+      ],
+      "seams": [
+        "both:focus-session"
+      ]
+    },
+    {
+      "id": "REQ-AI-4",
+      "title": "비용 통제",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ai-4",
+      "observation": {
+        "given": "현재 입력란과 로컬·BYOK 설정",
+        "when": "선택한 모델 또는 서비스 실패",
+        "then": "다른 제공자 자동 호출 금지, 원문 유지 또는 실패 안내"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_4_input_classes",
+            "cases": [
+              "BYOK 할당량 초과·로컬 메모리 부족",
+              "현재 입력란과 로컬·BYOK 설정 / 선택한 모델 또는 서비스 실패",
+              "비용 통제 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_4_state_order",
+            "cases": [
+              "응답 도중 연결 끊김",
+              "선택한 모델 또는 서비스 실패 직후",
+              "권한 변경 후 재요청 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_4_dependency_failure",
+            "cases": [
+              "선택 서비스 실패 후 원문 보존",
+              "선택한 모델 또는 서비스 실패 도중 장애 주입: 키 만료·할당량 초과·연결 단절"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_4_trust_boundary",
+            "cases": [
+              "대체 서비스 호출 0건",
+              "비밀번호·인증번호 입력란 시 비용 통제",
+              "일반 세션에서 비용 통제"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_4_cost",
+            "cases": [
+              "선택한 모델 또는 서비스 실패 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 다른 제공자 자동 호출 금지, 원문 유지 또는 실패 안내"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ai.rs::req_ai_4_reach",
+            "cases": [
+              "선택한 모델 또는 서비스 실패 → 다른 제공자 자동 호출 금지, 원문 유지 또는 실패 안내"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 현재 입력란과 로컬·BYOK 설정"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-BASE-1",
+      "title": "독립 프로젝트",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-base-1",
+      "observation": {
+        "given": "저장소와 빌드 산출물",
+        "when": "Maliit 포크와 비교",
+        "then": "포크 이력을 보존하고 별도 Gauss Keyboard 저장소에서 동작만 참고해 독립 구현"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_1_input_classes",
+            "cases": [
+              "저장소와 빌드 산출물 / Maliit 포크와 비교",
+              "독립 프로젝트 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_1_state_order",
+            "cases": [
+              "Maliit 포크와 비교 직후",
+              "배포 후보 감사 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_1_dependency_failure",
+            "cases": [
+              "Maliit 포크와 비교 도중 장애 주입: 미확인 라이선스"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_1_trust_boundary",
+            "cases": [
+              "정적 링크와 데이터 출처 시 독립 프로젝트",
+              "일반 세션에서 독립 프로젝트"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_1_cost",
+            "cases": [
+              "Maliit 포크와 비교 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 포크 이력을 보존하고 별도 Gauss Keyboard 저장소에서 동작만 참고해 독립 구현"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_1_reach",
+            "cases": [
+              "Maliit 포크와 비교 → 포크 이력을 보존하고 별도 Gauss Keyboard 저장소에서 동작만 참고해 독립 구현"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-BASE-2",
+      "title": "MIT 경계",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-base-2",
+      "observation": {
+        "given": "저장소와 빌드 산출물",
+        "when": "배포 파일별 출처 대조",
+        "then": "신규 코드는 MIT, 허용적 외부 코드·데이터는 고유 조건 및 고지 유지"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_2_input_classes",
+            "cases": [
+              "저장소와 빌드 산출물 / 배포 파일별 출처 대조",
+              "MIT 경계 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_2_state_order",
+            "cases": [
+              "배포 파일별 출처 대조 직후",
+              "배포 후보 감사 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_2_dependency_failure",
+            "cases": [
+              "배포 파일별 출처 대조 도중 장애 주입: 미확인 라이선스"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_2_trust_boundary",
+            "cases": [
+              "정적 링크와 데이터 출처 시 MIT 경계",
+              "일반 세션에서 MIT 경계"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_2_cost",
+            "cases": [
+              "배포 파일별 출처 대조 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 신규 코드는 MIT, 허용적 외부 코드·데이터는 고유 조건 및 고지 유지"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_2_reach",
+            "cases": [
+              "배포 파일별 출처 대조 → 신규 코드는 MIT, 허용적 외부 코드·데이터는 고유 조건 및 고지 유지"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-BASE-3",
+      "title": "C++ 제거",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-base-3",
+      "observation": {
+        "given": "저장소와 빌드 산출물",
+        "when": "키보드·설정·음성 서비스 링크와 로드 목록 검사",
+        "then": "Gauss 배포 프로세스에 C++ 코드·런타임 의존 없음, 외부 OS는 별개"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_3_input_classes",
+            "cases": [
+              "저장소와 빌드 산출물 / 키보드·설정·음성 서비스 링크와 로드 목록 검사",
+              "C++ 제거 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_3_state_order",
+            "cases": [
+              "키보드·설정·음성 서비스 링크와 로드 목록 검사 직후",
+              "배포 후보 감사 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_3_dependency_failure",
+            "cases": [
+              "키보드·설정·음성 서비스 링크와 로드 목록 검사 도중 장애 주입: 미확인 라이선스"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_3_trust_boundary",
+            "cases": [
+              "정적 링크와 데이터 출처 시 C++ 제거",
+              "일반 세션에서 C++ 제거"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_3_cost",
+            "cases": [
+              "키보드·설정·음성 서비스 링크와 로드 목록 검사 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: Gauss 배포 프로세스에 C++ 코드·런타임 의존 없음, 외부 OS는 별개"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_3_reach",
+            "cases": [
+              "키보드·설정·음성 서비스 링크와 로드 목록 검사 → Gauss 배포 프로세스에 C++ 코드·런타임 의존 없음, 외부 OS는 별개"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-BASE-4",
+      "title": "GPUI",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-base-4",
+      "observation": {
+        "given": "저장소와 빌드 산출물",
+        "when": "화면 키보드와 설정 창 열기",
+        "then": "QML 대신 Rust와 GPUI로 표시"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_4_input_classes",
+            "cases": [
+              "저장소와 빌드 산출물 / 화면 키보드와 설정 창 열기",
+              "GPUI 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_4_state_order",
+            "cases": [
+              "화면 키보드와 설정 창 열기 직후",
+              "배포 후보 감사 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_4_dependency_failure",
+            "cases": [
+              "화면 키보드와 설정 창 열기 도중 장애 주입: 미확인 라이선스"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_4_trust_boundary",
+            "cases": [
+              "정적 링크와 데이터 출처 시 GPUI",
+              "일반 세션에서 GPUI"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_4_cost",
+            "cases": [
+              "화면 키보드와 설정 창 열기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: QML 대신 Rust와 GPUI로 표시"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_4_reach",
+            "cases": [
+              "화면 키보드와 설정 창 열기 → QML 대신 Rust와 GPUI로 표시"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-BASE-5",
+      "title": "독립 입력",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-base-5",
+      "observation": {
+        "given": "저장소와 빌드 산출물",
+        "when": "Fcitx5 유무를 바꿔 한글 조합",
+        "then": "Gauss 단독 동작, 기존 물리 입력기와 공존해도 중복 입력 없음"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_5_input_classes",
+            "cases": [
+              "저장소와 빌드 산출물 / Fcitx5 유무를 바꿔 한글 조합",
+              "독립 입력 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_5_state_order",
+            "cases": [
+              "Fcitx5 유무를 바꿔 한글 조합 직후",
+              "배포 후보 감사 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_5_dependency_failure",
+            "cases": [
+              "Fcitx5 유무를 바꿔 한글 조합 도중 장애 주입: 미확인 라이선스"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_5_trust_boundary",
+            "cases": [
+              "정적 링크와 데이터 출처 시 독립 입력",
+              "일반 세션에서 독립 입력"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_5_cost",
+            "cases": [
+              "Fcitx5 유무를 바꿔 한글 조합 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_5_observability",
+            "cases": [
+              "원문 기록 없이 관찰: Gauss 단독 동작, 기존 물리 입력기와 공존해도 중복 입력 없음"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_5_reach",
+            "cases": [
+              "Fcitx5 유무를 바꿔 한글 조합 → Gauss 단독 동작, 기존 물리 입력기와 공존해도 중복 입력 없음"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-BASE-6",
+      "title": "작업 목표",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-base-6",
+      "observation": {
+        "given": "저장소와 빌드 산출물",
+        "when": "터치만으로 문서 편집·메시지 작성·코드 수정",
+        "then": "물리 키보드 없이 선택·교정·단축키까지 수행"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_6_input_classes",
+            "cases": [
+              "저장소와 빌드 산출물 / 터치만으로 문서 편집·메시지 작성·코드 수정",
+              "작업 목표 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_6_state_order",
+            "cases": [
+              "터치만으로 문서 편집·메시지 작성·코드 수정 직후",
+              "배포 후보 감사 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_6_dependency_failure",
+            "cases": [
+              "터치만으로 문서 편집·메시지 작성·코드 수정 도중 장애 주입: 미확인 라이선스"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_6_trust_boundary",
+            "cases": [
+              "정적 링크와 데이터 출처 시 작업 목표",
+              "일반 세션에서 작업 목표"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_6_cost",
+            "cases": [
+              "터치만으로 문서 편집·메시지 작성·코드 수정 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_6_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 물리 키보드 없이 선택·교정·단축키까지 수행"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/base.rs::req_base_6_reach",
+            "cases": [
+              "터치만으로 문서 편집·메시지 작성·코드 수정 → 물리 키보드 없이 선택·교정·단축키까지 수행"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-1",
+      "title": "릴리스 정책",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-1",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "1.0.0 이전과 이후 비교",
+        "then": "이전은 개인 테스트와 GitHub 개발만, 정식 태그와 사용자 문서는 1.0.0부터"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_1_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / 1.0.0 이전과 이후 비교",
+              "릴리스 정책 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_1_state_order",
+            "cases": [
+              "1.0.0 이전과 이후 비교 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_1_dependency_failure",
+            "cases": [
+              "1.0.0 이전과 이후 비교 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_1_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 릴리스 정책",
+              "일반 세션에서 릴리스 정책"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_1_cost",
+            "cases": [
+              "1.0.0 이전과 이후 비교 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 이전은 개인 테스트와 GitHub 개발만, 정식 태그와 사용자 문서는 1.0.0부터"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_1_reach",
+            "cases": [
+              "1.0.0 이전과 이후 비교 → 이전은 개인 테스트와 GitHub 개발만, 정식 태그와 사용자 문서는 1.0.0부터"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-2",
+      "title": "제외 범위",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-2",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "1.0 기능 목록 확인",
+        "then": "번역·필기 인식·OCR 제외"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_2_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / 1.0 기능 목록 확인",
+              "제외 범위 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_2_state_order",
+            "cases": [
+              "1.0 기능 목록 확인 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_2_dependency_failure",
+            "cases": [
+              "1.0 기능 목록 확인 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_2_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 제외 범위",
+              "일반 세션에서 제외 범위"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_2_cost",
+            "cases": [
+              "1.0 기능 목록 확인 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 번역·필기 인식·OCR 제외"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_2_reach",
+            "cases": [
+              "1.0 기능 목록 확인 → 번역·필기 인식·OCR 제외"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-3",
+      "title": "설치 경계",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-3",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "Bazzite에 설치",
+        "then": "사용자 영역 우선, 필요한 시스템 통합만 별도 등록"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_3_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / Bazzite에 설치",
+              "설치 경계 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_3_state_order",
+            "cases": [
+              "Bazzite에 설치 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_3_dependency_failure",
+            "cases": [
+              "Bazzite에 설치 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_3_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 설치 경계",
+              "일반 세션에서 설치 경계"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_3_cost",
+            "cases": [
+              "Bazzite에 설치 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 사용자 영역 우선, 필요한 시스템 통합만 별도 등록"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_3_reach",
+            "cases": [
+              "Bazzite에 설치 → 사용자 영역 우선, 필요한 시스템 통합만 별도 등록"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-4",
+      "title": "활성화 복원",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-4",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "설정 GUI에서 확인 후 전환하고 되돌리기",
+        "then": "기존 입력기를 삭제하지 않고 원래 설정 복구"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_4_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / 설정 GUI에서 확인 후 전환하고 되돌리기",
+              "활성화 복원 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_4_state_order",
+            "cases": [
+              "설정 GUI에서 확인 후 전환하고 되돌리기 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_4_dependency_failure",
+            "cases": [
+              "설정 GUI에서 확인 후 전환하고 되돌리기 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_4_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 활성화 복원",
+              "일반 세션에서 활성화 복원"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_4_cost",
+            "cases": [
+              "설정 GUI에서 확인 후 전환하고 되돌리기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 기존 입력기를 삭제하지 않고 원래 설정 복구"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_4_reach",
+            "cases": [
+              "설정 GUI에서 확인 후 전환하고 되돌리기 → 기존 입력기를 삭제하지 않고 원래 설정 복구"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-5",
+      "title": "아키텍처",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-5",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "각 대상용 바이너리 실행",
+        "then": "x86_64와 ARM64 모두 지원"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_5_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / 각 대상용 바이너리 실행",
+              "아키텍처 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_5_state_order",
+            "cases": [
+              "각 대상용 바이너리 실행 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_5_dependency_failure",
+            "cases": [
+              "각 대상용 바이너리 실행 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_5_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 아키텍처",
+              "일반 세션에서 아키텍처"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_5_cost",
+            "cases": [
+              "각 대상용 바이너리 실행 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_5_observability",
+            "cases": [
+              "원문 기록 없이 관찰: x86_64와 ARM64 모두 지원"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_5_reach",
+            "cases": [
+              "각 대상용 바이너리 실행 → x86_64와 ARM64 모두 지원"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-6",
+      "title": "패키지",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-6",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "소스·배포 파일과 설치·제거 경로 검토",
+        "then": "소스·바이너리 압축본·스크립트·RPM·DEB·PKGBUILD 제공"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_6_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / 소스·배포 파일과 설치·제거 경로 검토",
+              "패키지 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_6_state_order",
+            "cases": [
+              "소스·배포 파일과 설치·제거 경로 검토 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_6_dependency_failure",
+            "cases": [
+              "소스·배포 파일과 설치·제거 경로 검토 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_6_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 패키지",
+              "일반 세션에서 패키지"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_6_cost",
+            "cases": [
+              "소스·배포 파일과 설치·제거 경로 검토 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_6_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 소스·바이너리 압축본·스크립트·RPM·DEB·PKGBUILD 제공"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_6_reach",
+            "cases": [
+              "소스·배포 파일과 설치·제거 경로 검토 → 소스·바이너리 압축본·스크립트·RPM·DEB·PKGBUILD 제공"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-7",
+      "title": "등록 채널",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-7",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "각 채널의 설치 경로 확인",
+        "then": "Linux 및 macOS Homebrew, AUR 바이너리와 소스, apt 및 dnf 등록 목표"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_7_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / 각 채널의 설치 경로 확인",
+              "등록 채널 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_7_state_order",
+            "cases": [
+              "각 채널의 설치 경로 확인 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_7_dependency_failure",
+            "cases": [
+              "각 채널의 설치 경로 확인 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_7_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 등록 채널",
+              "일반 세션에서 등록 채널"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_7_cost",
+            "cases": [
+              "각 채널의 설치 경로 확인 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_7_observability",
+            "cases": [
+              "원문 기록 없이 관찰: Linux 및 macOS Homebrew, AUR 바이너리와 소스, apt 및 dnf 등록 목표"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_7_reach",
+            "cases": [
+              "각 채널의 설치 경로 확인 → Linux 및 macOS Homebrew, AUR 바이너리와 소스, apt 및 dnf 등록 목표"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-8",
+      "title": "업데이트",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-8",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "설치 출처별로 새 버전 확인",
+        "then": "독립 바이너리만 안내 후 명시적으로 설치, 소스·패키지 설치 제외"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_8_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / 설치 출처별로 새 버전 확인",
+              "업데이트 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_8_state_order",
+            "cases": [
+              "설치 출처별로 새 버전 확인 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_8_dependency_failure",
+            "cases": [
+              "설치 출처별로 새 버전 확인 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_8_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 업데이트",
+              "일반 세션에서 업데이트"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_8_cost",
+            "cases": [
+              "설치 출처별로 새 버전 확인 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_8_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 독립 바이너리만 안내 후 명시적으로 설치, 소스·패키지 설치 제외"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_8_reach",
+            "cases": [
+              "설치 출처별로 새 버전 확인 → 독립 바이너리만 안내 후 명시적으로 설치, 소스·패키지 설치 제외"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-DIST-9",
+      "title": "실사용 검증",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-dist-9",
+      "observation": {
+        "given": "깨끗한 사용자 계정과 기존 설정",
+        "when": "플랫폼별 검증 기록 대조",
+        "then": "로컬과 Surface 실기 필수, 나머지는 통합 시험과 가능한 실기 결과를 구분"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_9_input_classes",
+            "cases": [
+              "깨끗한 사용자 계정과 기존 설정 / 플랫폼별 검증 기록 대조",
+              "실사용 검증 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_9_state_order",
+            "cases": [
+              "플랫폼별 검증 기록 대조 직후",
+              "설치·전환·업데이트·복구 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_9_dependency_failure",
+            "cases": [
+              "플랫폼별 검증 기록 대조 도중 장애 주입: 설치 중단 또는 배포처 거부"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_9_trust_boundary",
+            "cases": [
+              "시스템 권한과 외부 패키지 시 실사용 검증",
+              "일반 세션에서 실사용 검증"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_9_cost",
+            "cases": [
+              "플랫폼별 검증 기록 대조 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_9_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 로컬과 Surface 실기 필수, 나머지는 통합 시험과 가능한 실기 결과를 구분"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/dist.rs::req_dist_9_reach",
+            "cases": [
+              "플랫폼별 검증 기록 대조 → 로컬과 Surface 실기 필수, 나머지는 통합 시험과 가능한 실기 결과를 구분"
+            ],
+            "depth": "e2e",
+            "environment": "격리된 배포 트리와 Linux 설치 세션"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-KEY-1",
+      "title": "상단 행",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-key-1",
+      "observation": {
+        "given": "기능키·문자·선택 영역",
+        "when": "앱별 기능키와 추천 행을 각각 토글",
+        "then": "두 행을 동시에 또는 개별적으로 표시"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_1_input_classes",
+            "cases": [
+              "기능키·문자·선택 영역 / 앱별 기능키와 추천 행을 각각 토글",
+              "상단 행 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_1_state_order",
+            "cases": [
+              "앱별 기능키와 추천 행을 각각 토글 직후",
+              "누름과 해제 사이 이동 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_1_dependency_failure",
+            "cases": [
+              "앱별 기능키와 추천 행을 각각 토글 도중 장애 주입: 선택 영역 미제공"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_1_trust_boundary",
+            "cases": [
+              "다른 창으로 포커스 전환 시 상단 행",
+              "일반 세션에서 상단 행"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_1_cost",
+            "cases": [
+              "앱별 기능키와 추천 행을 각각 토글 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 두 행을 동시에 또는 개별적으로 표시"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_1_reach",
+            "cases": [
+              "앱별 기능키와 추천 행을 각각 토글 → 두 행을 동시에 또는 개별적으로 표시"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 기능키·문자·선택 영역"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-KEY-2",
+      "title": "매크로",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-key-2",
+      "observation": {
+        "given": "기능키·문자·선택 영역",
+        "when": "키·조합키·문자열·연속 입력 등록",
+        "then": "외부 스크립트 실행 없이 재생, 명시한 매크로만 Enter 전송, 음성에는 적용 금지"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_2_input_classes",
+            "cases": [
+              "기능키·문자·선택 영역 / 키·조합키·문자열·연속 입력 등록",
+              "매크로 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_2_state_order",
+            "cases": [
+              "키·조합키·문자열·연속 입력 등록 직후",
+              "누름과 해제 사이 이동 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_2_dependency_failure",
+            "cases": [
+              "키·조합키·문자열·연속 입력 등록 도중 장애 주입: 선택 영역 미제공"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_2_trust_boundary",
+            "cases": [
+              "다른 창으로 포커스 전환 시 매크로",
+              "일반 세션에서 매크로"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_2_cost",
+            "cases": [
+              "키·조합키·문자열·연속 입력 등록 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 외부 스크립트 실행 없이 재생, 명시한 매크로만 Enter 전송, 음성에는 적용 금지"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_2_reach",
+            "cases": [
+              "키·조합키·문자열·연속 입력 등록 → 외부 스크립트 실행 없이 재생, 명시한 매크로만 Enter 전송, 음성에는 적용 금지"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 기능키·문자·선택 영역"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-KEY-3",
+      "title": "보조키",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-key-3",
+      "observation": {
+        "given": "기능키·문자·선택 영역",
+        "when": "Ctrl·Shift·Alt·Super 탭·유지·두 번 탭",
+        "then": "한 번 조합 후 해제, 누르는 동안 적용, 두 번 탭으로 고정 및 해제"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_3_input_classes",
+            "cases": [
+              "기능키·문자·선택 영역 / Ctrl·Shift·Alt·Super 탭·유지·두 번 탭",
+              "보조키 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_3_state_order",
+            "cases": [
+              "Ctrl·Shift·Alt·Super 탭·유지·두 번 탭 직후",
+              "누름과 해제 사이 이동 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_3_dependency_failure",
+            "cases": [
+              "Ctrl·Shift·Alt·Super 탭·유지·두 번 탭 도중 장애 주입: 선택 영역 미제공"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_3_trust_boundary",
+            "cases": [
+              "다른 창으로 포커스 전환 시 보조키",
+              "일반 세션에서 보조키"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_3_cost",
+            "cases": [
+              "Ctrl·Shift·Alt·Super 탭·유지·두 번 탭 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 한 번 조합 후 해제, 누르는 동안 적용, 두 번 탭으로 고정 및 해제"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_3_reach",
+            "cases": [
+              "Ctrl·Shift·Alt·Super 탭·유지·두 번 탭 → 한 번 조합 후 해제, 누르는 동안 적용, 두 번 탭으로 고정 및 해제"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 기능키·문자·선택 영역"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-KEY-4",
+      "title": "보조키 드래그",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-key-4",
+      "observation": {
+        "given": "기능키·문자·선택 영역",
+        "when": "Shift·Ctrl·Alt 또는 기호 레이어에서 문자로 이동",
+        "then": "한 글자 또는 조합키 처리 후 원래 상태 복귀"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_4_input_classes",
+            "cases": [
+              "기능키·문자·선택 영역 / Shift·Ctrl·Alt 또는 기호 레이어에서 문자로 이동",
+              "보조키 드래그 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_4_state_order",
+            "cases": [
+              "Shift·Ctrl·Alt 또는 기호 레이어에서 문자로 이동 직후",
+              "누름과 해제 사이 이동 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_4_dependency_failure",
+            "cases": [
+              "Shift·Ctrl·Alt 또는 기호 레이어에서 문자로 이동 도중 장애 주입: 선택 영역 미제공"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_4_trust_boundary",
+            "cases": [
+              "다른 창으로 포커스 전환 시 보조키 드래그",
+              "일반 세션에서 보조키 드래그"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_4_cost",
+            "cases": [
+              "Shift·Ctrl·Alt 또는 기호 레이어에서 문자로 이동 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 한 글자 또는 조합키 처리 후 원래 상태 복귀"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_4_reach",
+            "cases": [
+              "Shift·Ctrl·Alt 또는 기호 레이어에서 문자로 이동 → 한 글자 또는 조합키 처리 후 원래 상태 복귀"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 기능키·문자·선택 영역"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-KEY-5",
+      "title": "플릭",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-key-5",
+      "observation": {
+        "given": "기능키·문자·선택 영역",
+        "when": "기본 탭·위 플릭·길게 누르기를 비교",
+        "then": "보조 기호와 코딩 기호 행 제공, 플릭 끄기 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_5_input_classes",
+            "cases": [
+              "기능키·문자·선택 영역 / 기본 탭·위 플릭·길게 누르기를 비교",
+              "플릭 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_5_state_order",
+            "cases": [
+              "기본 탭·위 플릭·길게 누르기를 비교 직후",
+              "누름과 해제 사이 이동 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_5_dependency_failure",
+            "cases": [
+              "기본 탭·위 플릭·길게 누르기를 비교 도중 장애 주입: 선택 영역 미제공"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_5_trust_boundary",
+            "cases": [
+              "다른 창으로 포커스 전환 시 플릭",
+              "일반 세션에서 플릭"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_5_cost",
+            "cases": [
+              "기본 탭·위 플릭·길게 누르기를 비교 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_5_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 보조 기호와 코딩 기호 행 제공, 플릭 끄기 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_5_reach",
+            "cases": [
+              "기본 탭·위 플릭·길게 누르기를 비교 → 보조 기호와 코딩 기호 행 제공, 플릭 끄기 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 기능키·문자·선택 영역"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-KEY-6",
+      "title": "커서와 선택",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-key-6",
+      "observation": {
+        "given": "기능키·문자·선택 영역",
+        "when": "스페이스 드래그 및 길게 누른 후 두 번째 손가락 또는 선택 고정 사용",
+        "then": "좌우 글자·상하 행 이동과 범위 선택, 복사·잘라내기·붙여넣기"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_6_input_classes",
+            "cases": [
+              "기능키·문자·선택 영역 / 스페이스 드래그 및 길게 누른 후 두 번째 손가락 또는 선택 고정 사용",
+              "커서와 선택 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_6_state_order",
+            "cases": [
+              "스페이스 드래그 및 길게 누른 후 두 번째 손가락 또는 선택 고정 사용 직후",
+              "누름과 해제 사이 이동 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_6_dependency_failure",
+            "cases": [
+              "스페이스 드래그 및 길게 누른 후 두 번째 손가락 또는 선택 고정 사용 도중 장애 주입: 선택 영역 미제공"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_6_trust_boundary",
+            "cases": [
+              "다른 창으로 포커스 전환 시 커서와 선택",
+              "일반 세션에서 커서와 선택"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_6_cost",
+            "cases": [
+              "스페이스 드래그 및 길게 누른 후 두 번째 손가락 또는 선택 고정 사용 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_6_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 좌우 글자·상하 행 이동과 범위 선택, 복사·잘라내기·붙여넣기"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_6_reach",
+            "cases": [
+              "스페이스 드래그 및 길게 누른 후 두 번째 손가락 또는 선택 고정 사용 → 좌우 글자·상하 행 이동과 범위 선택, 복사·잘라내기·붙여넣기"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 기능키·문자·선택 영역"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-KEY-7",
+      "title": "단어 삭제",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-key-7",
+      "observation": {
+        "given": "기능키·문자·선택 영역",
+        "when": "백스페이스 왼쪽 드래그 후 역방향 이동과 손 떼기",
+        "then": "선택 미리보기 범위가 줄고 손을 뗄 때만 삭제, 취소 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_7_input_classes",
+            "cases": [
+              "기능키·문자·선택 영역 / 백스페이스 왼쪽 드래그 후 역방향 이동과 손 떼기",
+              "단어 삭제 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_7_state_order",
+            "cases": [
+              "백스페이스 왼쪽 드래그 후 역방향 이동과 손 떼기 직후",
+              "누름과 해제 사이 이동 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_7_dependency_failure",
+            "cases": [
+              "백스페이스 왼쪽 드래그 후 역방향 이동과 손 떼기 도중 장애 주입: 선택 영역 미제공"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_7_trust_boundary",
+            "cases": [
+              "다른 창으로 포커스 전환 시 단어 삭제",
+              "일반 세션에서 단어 삭제"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_7_cost",
+            "cases": [
+              "백스페이스 왼쪽 드래그 후 역방향 이동과 손 떼기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_7_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 선택 미리보기 범위가 줄고 손을 뗄 때만 삭제, 취소 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_7_reach",
+            "cases": [
+              "백스페이스 왼쪽 드래그 후 역방향 이동과 손 떼기 → 선택 미리보기 범위가 줄고 손을 뗄 때만 삭제, 취소 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 기능키·문자·선택 영역"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-KEY-8",
+      "title": "제스처 설정",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-key-8",
+      "observation": {
+        "given": "기능키·문자·선택 영역",
+        "when": "스페이스 제스처 변경",
+        "then": "기본은 커서 이동, 개인 재매핑 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_8_input_classes",
+            "cases": [
+              "기능키·문자·선택 영역 / 스페이스 제스처 변경",
+              "제스처 설정 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_8_state_order",
+            "cases": [
+              "스페이스 제스처 변경 직후",
+              "누름과 해제 사이 이동 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_8_dependency_failure",
+            "cases": [
+              "스페이스 제스처 변경 도중 장애 주입: 선택 영역 미제공"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_8_trust_boundary",
+            "cases": [
+              "다른 창으로 포커스 전환 시 제스처 설정",
+              "일반 세션에서 제스처 설정"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_8_cost",
+            "cases": [
+              "스페이스 제스처 변경 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_8_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 기본은 커서 이동, 개인 재매핑 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/key.rs::req_key_8_reach",
+            "cases": [
+              "스페이스 제스처 변경 → 기본은 커서 이동, 개인 재매핑 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 기능키·문자·선택 영역"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-1",
+      "title": "동등 지원",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-1",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "Maliit 지원 언어마다 대표 문장 평가",
+        "then": "각 언어의 기존 입력과 스와이프·자동 교정·예측 모두 언어별 합격 기준 충족"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_1_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / Maliit 지원 언어마다 대표 문장 평가",
+              "동등 지원 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_1_state_order",
+            "cases": [
+              "Maliit 지원 언어마다 대표 문장 평가 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_1_dependency_failure",
+            "cases": [
+              "Maliit 지원 언어마다 대표 문장 평가 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_1_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 동등 지원",
+              "일반 세션에서 동등 지원"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_1_cost",
+            "cases": [
+              "Maliit 지원 언어마다 대표 문장 평가 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 각 언어의 기존 입력과 스와이프·자동 교정·예측 모두 언어별 합격 기준 충족"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_1_reach",
+            "cases": [
+              "Maliit 지원 언어마다 대표 문장 평가 → 각 언어의 기존 입력과 스와이프·자동 교정·예측 모두 언어별 합격 기준 충족"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-2",
+      "title": "언어팩",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-2",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "기본 설치 후 언어팩 추가 및 네트워크 차단",
+        "then": "배열과 조합기는 내장, 대용량 사전·모델은 선택 설치 후 오프라인 사용"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_2_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 기본 설치 후 언어팩 추가 및 네트워크 차단",
+              "언어팩 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_2_state_order",
+            "cases": [
+              "기본 설치 후 언어팩 추가 및 네트워크 차단 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_2_dependency_failure",
+            "cases": [
+              "기본 설치 후 언어팩 추가 및 네트워크 차단 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_2_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 언어팩",
+              "일반 세션에서 언어팩"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_2_cost",
+            "cases": [
+              "기본 설치 후 언어팩 추가 및 네트워크 차단 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 배열과 조합기는 내장, 대용량 사전·모델은 선택 설치 후 오프라인 사용"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_2_reach",
+            "cases": [
+              "기본 설치 후 언어팩 추가 및 네트워크 차단 → 배열과 조합기는 내장, 대용량 사전·모델은 선택 설치 후 오프라인 사용"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-3",
+      "title": "언어 전환",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-3",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "세 언어 활성 상태에서 짧게·길게 누르기",
+        "then": "최근 두 언어 전환과 전체 목록 표시"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_3_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 세 언어 활성 상태에서 짧게·길게 누르기",
+              "언어 전환 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_3_state_order",
+            "cases": [
+              "세 언어 활성 상태에서 짧게·길게 누르기 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_3_dependency_failure",
+            "cases": [
+              "세 언어 활성 상태에서 짧게·길게 누르기 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_3_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 언어 전환",
+              "일반 세션에서 언어 전환"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_3_cost",
+            "cases": [
+              "세 언어 활성 상태에서 짧게·길게 누르기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 최근 두 언어 전환과 전체 목록 표시"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_3_reach",
+            "cases": [
+              "세 언어 활성 상태에서 짧게·길게 누르기 → 최근 두 언어 전환과 전체 목록 표시"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-4",
+      "title": "한글 배열",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-4",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "두벌식·천지인·나랏글·세벌식 및 OHI 목록별 입력",
+        "then": "신세벌식·모아치기·한손·연구용·옛 배열·타자기까지 지원"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_4_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 두벌식·천지인·나랏글·세벌식 및 OHI 목록별 입력",
+              "한글 배열 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_4_state_order",
+            "cases": [
+              "두벌식·천지인·나랏글·세벌식 및 OHI 목록별 입력 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_4_dependency_failure",
+            "cases": [
+              "두벌식·천지인·나랏글·세벌식 및 OHI 목록별 입력 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_4_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 한글 배열",
+              "일반 세션에서 한글 배열"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_4_cost",
+            "cases": [
+              "두벌식·천지인·나랏글·세벌식 및 OHI 목록별 입력 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 신세벌식·모아치기·한손·연구용·옛 배열·타자기까지 지원"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_4_reach",
+            "cases": [
+              "두벌식·천지인·나랏글·세벌식 및 OHI 목록별 입력 → 신세벌식·모아치기·한손·연구용·옛 배열·타자기까지 지원"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-5",
+      "title": "한국어 스와이프",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-5",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "조사·어미가 붙은 어절을 연속해서 그리기",
+        "then": "손을 뗄 때 어절별로 인식"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_5_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 조사·어미가 붙은 어절을 연속해서 그리기",
+              "한국어 스와이프 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_5_state_order",
+            "cases": [
+              "조사·어미가 붙은 어절을 연속해서 그리기 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_5_dependency_failure",
+            "cases": [
+              "조사·어미가 붙은 어절을 연속해서 그리기 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_5_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 한국어 스와이프",
+              "일반 세션에서 한국어 스와이프"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_5_cost",
+            "cases": [
+              "조사·어미가 붙은 어절을 연속해서 그리기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_5_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 손을 뗄 때 어절별로 인식"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_5_reach",
+            "cases": [
+              "조사·어미가 붙은 어절을 연속해서 그리기 → 손을 뗄 때 어절별로 인식"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-6",
+      "title": "혼합 언어",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-6",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "활성 언어 쌍별로 배열이 다른 단어 입력",
+        "then": "배열과 원문을 강제 변경하지 않고 교차 언어 후보 제시"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_6_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 활성 언어 쌍별로 배열이 다른 단어 입력",
+              "혼합 언어 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_6_state_order",
+            "cases": [
+              "활성 언어 쌍별로 배열이 다른 단어 입력 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_6_dependency_failure",
+            "cases": [
+              "활성 언어 쌍별로 배열이 다른 단어 입력 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_6_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 혼합 언어",
+              "일반 세션에서 혼합 언어"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_6_cost",
+            "cases": [
+              "활성 언어 쌍별로 배열이 다른 단어 입력 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_6_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 배열과 원문을 강제 변경하지 않고 교차 언어 후보 제시"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_6_reach",
+            "cases": [
+              "활성 언어 쌍별로 배열이 다른 단어 입력 → 배열과 원문을 강제 변경하지 않고 교차 언어 후보 제시"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-7",
+      "title": "후보 복원",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-7",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "스와이프 직후 백스페이스",
+        "then": "다른 후보 선택 또는 삭제 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_7_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 스와이프 직후 백스페이스",
+              "후보 복원 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_7_state_order",
+            "cases": [
+              "스와이프 직후 백스페이스 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_7_dependency_failure",
+            "cases": [
+              "스와이프 직후 백스페이스 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_7_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 후보 복원",
+              "일반 세션에서 후보 복원"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_7_cost",
+            "cases": [
+              "스와이프 직후 백스페이스 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_7_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 다른 후보 선택 또는 삭제 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_7_reach",
+            "cases": [
+              "스와이프 직후 백스페이스 → 다른 후보 선택 또는 삭제 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-8",
+      "title": "교정 시점",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-8",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "일반 문장에 고신뢰 오타를 입력하고 다음 키 입력",
+        "then": "즉시 교정은 되돌릴 수 있고 다음 키 이후 도착한 결과는 제안만 표시"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_8_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 일반 문장에 고신뢰 오타를 입력하고 다음 키 입력",
+              "교정 시점 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_8_state_order",
+            "cases": [
+              "일반 문장에 고신뢰 오타를 입력하고 다음 키 입력 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_8_dependency_failure",
+            "cases": [
+              "일반 문장에 고신뢰 오타를 입력하고 다음 키 입력 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_8_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 교정 시점",
+              "일반 세션에서 교정 시점"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_8_cost",
+            "cases": [
+              "일반 문장에 고신뢰 오타를 입력하고 다음 키 입력 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_8_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 즉시 교정은 되돌릴 수 있고 다음 키 이후 도착한 결과는 제안만 표시"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_8_reach",
+            "cases": [
+              "일반 문장에 고신뢰 오타를 입력하고 다음 키 입력 → 즉시 교정은 되돌릴 수 있고 다음 키 이후 도착한 결과는 제안만 표시"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ],
+      "seams": [
+        "both:input-latency"
+      ]
+    },
+    {
+      "id": "REQ-LANG-9",
+      "title": "터치 학습",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-9",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "기기·방향·언어·배치·손 모드별 편향 반복 후 초기화",
+        "then": "화면 배열을 옮기지 않고 내부 판정만 로컬 보정, 초기화 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_9_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 기기·방향·언어·배치·손 모드별 편향 반복 후 초기화",
+              "터치 학습 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_9_state_order",
+            "cases": [
+              "기기·방향·언어·배치·손 모드별 편향 반복 후 초기화 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_9_dependency_failure",
+            "cases": [
+              "기기·방향·언어·배치·손 모드별 편향 반복 후 초기화 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_9_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 터치 학습",
+              "일반 세션에서 터치 학습"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_9_cost",
+            "cases": [
+              "기기·방향·언어·배치·손 모드별 편향 반복 후 초기화 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_9_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 화면 배열을 옮기지 않고 내부 판정만 로컬 보정, 초기화 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_9_reach",
+            "cases": [
+              "기기·방향·언어·배치·손 모드별 편향 반복 후 초기화 → 화면 배열을 옮기지 않고 내부 판정만 로컬 보정, 초기화 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-10",
+      "title": "개인 사전",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-10",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "일반 모드와 비공개·민감 입력 비교",
+        "then": "로컬 단어·표현·연결 빈도 학습, 원문 지속 저장 및 민감·비공개 학습 금지"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_10_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 일반 모드와 비공개·민감 입력 비교",
+              "개인 사전 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_10_state_order",
+            "cases": [
+              "일반 모드와 비공개·민감 입력 비교 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_10_dependency_failure",
+            "cases": [
+              "일반 모드와 비공개·민감 입력 비교 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_10_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 개인 사전",
+              "일반 세션에서 개인 사전"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_10_cost",
+            "cases": [
+              "일반 모드와 비공개·민감 입력 비교 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_10_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 로컬 단어·표현·연결 빈도 학습, 원문 지속 저장 및 민감·비공개 학습 금지"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_10_reach",
+            "cases": [
+              "일반 모드와 비공개·민감 입력 비교 → 로컬 단어·표현·연결 빈도 학습, 원문 지속 저장 및 민감·비공개 학습 금지"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LANG-11",
+      "title": "교정 모델",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lang-11",
+      "observation": {
+        "given": "언어팩·혼합 문장과 조합 중 자모",
+        "when": "모델 미설치와 설치 상태에서 같은 문장 입력",
+        "then": "기본 경량 교정 유지, 선택형 다국어 모델 및 언어별 전문 모델 추가 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_11_input_classes",
+            "cases": [
+              "언어팩·혼합 문장과 조합 중 자모 / 모델 미설치와 설치 상태에서 같은 문장 입력",
+              "교정 모델 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_11_state_order",
+            "cases": [
+              "모델 미설치와 설치 상태에서 같은 문장 입력 직후",
+              "언어 변경 전후 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_11_dependency_failure",
+            "cases": [
+              "모델 미설치와 설치 상태에서 같은 문장 입력 도중 장애 주입: 사전 누락"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_11_trust_boundary",
+            "cases": [
+              "외부 언어팩과 개인 단어 시 교정 모델",
+              "일반 세션에서 교정 모델"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_11_cost",
+            "cases": [
+              "모델 미설치와 설치 상태에서 같은 문장 입력 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_11_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 기본 경량 교정 유지, 선택형 다국어 모델 및 언어별 전문 모델 추가 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lang.rs::req_lang_11_reach",
+            "cases": [
+              "모델 미설치와 설치 상태에서 같은 문장 입력 → 기본 경량 교정 유지, 선택형 다국어 모델 및 언어별 전문 모델 추가 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 언어팩·혼합 문장과 조합 중 자모"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LAY-1",
+      "title": "모드 전환",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lay-1",
+      "observation": {
+        "given": "대형 태블릿 세로·가로",
+        "when": "전환 버튼 길게 눌러 모드 선택",
+        "then": "하단 고정·분할·플로팅·좌우 한손 모드 전환"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_1_input_classes",
+            "cases": [
+              "대형 태블릿 세로·가로 / 전환 버튼 길게 눌러 모드 선택",
+              "모드 전환 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_1_state_order",
+            "cases": [
+              "전환 버튼 길게 눌러 모드 선택 직후",
+              "분할 상태에서 회전 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_1_dependency_failure",
+            "cases": [
+              "전환 버튼 길게 눌러 모드 선택 도중 장애 주입: 화면 사용 영역 축소"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_1_trust_boundary",
+            "cases": [
+              "터치가 경계 바깥으로 이동 시 모드 전환",
+              "일반 세션에서 모드 전환"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_1_cost",
+            "cases": [
+              "전환 버튼 길게 눌러 모드 선택 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 하단 고정·분할·플로팅·좌우 한손 모드 전환"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_1_reach",
+            "cases": [
+              "전환 버튼 길게 눌러 모드 선택 → 하단 고정·분할·플로팅·좌우 한손 모드 전환"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 대형 태블릿 세로·가로"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LAY-2",
+      "title": "독립 분할",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lay-2",
+      "observation": {
+        "given": "대형 태블릿 세로·가로",
+        "when": "양쪽을 각각 상단·중앙·하단에 배치",
+        "then": "높이·크기·간격 독립 조절과 동시 이동 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_2_input_classes",
+            "cases": [
+              "대형 태블릿 세로·가로 / 양쪽을 각각 상단·중앙·하단에 배치",
+              "독립 분할 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_2_state_order",
+            "cases": [
+              "양쪽을 각각 상단·중앙·하단에 배치 직후",
+              "분할 상태에서 회전 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_2_dependency_failure",
+            "cases": [
+              "양쪽을 각각 상단·중앙·하단에 배치 도중 장애 주입: 화면 사용 영역 축소"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_2_trust_boundary",
+            "cases": [
+              "터치가 경계 바깥으로 이동 시 독립 분할",
+              "일반 세션에서 독립 분할"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_2_cost",
+            "cases": [
+              "양쪽을 각각 상단·중앙·하단에 배치 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 높이·크기·간격 독립 조절과 동시 이동 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_2_reach",
+            "cases": [
+              "양쪽을 각각 상단·중앙·하단에 배치 → 높이·크기·간격 독립 조절과 동시 이동 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 대형 태블릿 세로·가로"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-LAY-3",
+      "title": "분할 스와이프",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-lay-3",
+      "observation": {
+        "given": "대형 태블릿 세로·가로",
+        "when": "분할 상태에서 단어 이어 쓰기",
+        "then": "임시 소형 통합 배열을 호출하여 입력"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_3_input_classes",
+            "cases": [
+              "대형 태블릿 세로·가로 / 분할 상태에서 단어 이어 쓰기",
+              "분할 스와이프 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_3_state_order",
+            "cases": [
+              "분할 상태에서 단어 이어 쓰기 직후",
+              "분할 상태에서 회전 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_3_dependency_failure",
+            "cases": [
+              "분할 상태에서 단어 이어 쓰기 도중 장애 주입: 화면 사용 영역 축소"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_3_trust_boundary",
+            "cases": [
+              "터치가 경계 바깥으로 이동 시 분할 스와이프",
+              "일반 세션에서 분할 스와이프"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_3_cost",
+            "cases": [
+              "분할 상태에서 단어 이어 쓰기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 임시 소형 통합 배열을 호출하여 입력"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/lay.rs::req_lay_3_reach",
+            "cases": [
+              "분할 상태에서 단어 이어 쓰기 → 임시 소형 통합 배열을 호출하여 입력"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 대형 태블릿 세로·가로"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-OS-1",
+      "title": "플랫폼 범위",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-os-1",
+      "observation": {
+        "given": "터치 입력란과 기존 물리 키보드",
+        "when": "Bazzite KDE Wayland에서 시작하여 Surface와 환경별 입력 시험",
+        "then": "Plasma Desktop·Mobile, GNOME, Phosh, wlroots, X11을 분리 지원"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_1_input_classes",
+            "cases": [
+              "터치 입력란과 기존 물리 키보드 / Bazzite KDE Wayland에서 시작하여 Surface와 환경별 입력 시험",
+              "플랫폼 범위 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_1_state_order",
+            "cases": [
+              "Bazzite KDE Wayland에서 시작하여 Surface와 환경별 입력 시험 직후",
+              "앱과 장치 전환 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_1_dependency_failure",
+            "cases": [
+              "Bazzite KDE Wayland에서 시작하여 Surface와 환경별 입력 시험 도중 장애 주입: 조합 프로토콜 미지원"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_1_trust_boundary",
+            "cases": [
+              "잠금·포커스 세션 변경 시 플랫폼 범위",
+              "일반 세션에서 플랫폼 범위"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_1_cost",
+            "cases": [
+              "Bazzite KDE Wayland에서 시작하여 Surface와 환경별 입력 시험 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: Plasma Desktop·Mobile, GNOME, Phosh, wlroots, X11을 분리 지원"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_1_reach",
+            "cases": [
+              "Bazzite KDE Wayland에서 시작하여 Surface와 환경별 입력 시험 → Plasma Desktop·Mobile, GNOME, Phosh, wlroots, X11을 분리 지원"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 터치 입력란과 기존 물리 키보드"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-OS-2",
+      "title": "자동 표시",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-os-2",
+      "observation": {
+        "given": "터치 입력란과 기존 물리 키보드",
+        "when": "터치 후 물리 키 입력 또는 고정",
+        "then": "터치 시 열리고 물리 입력 시 숨김, 고정 시 유지"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_2_input_classes",
+            "cases": [
+              "터치 입력란과 기존 물리 키보드 / 터치 후 물리 키 입력 또는 고정",
+              "자동 표시 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_2_state_order",
+            "cases": [
+              "터치 후 물리 키 입력 또는 고정 직후",
+              "앱과 장치 전환 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_2_dependency_failure",
+            "cases": [
+              "터치 후 물리 키 입력 또는 고정 도중 장애 주입: 조합 프로토콜 미지원"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_2_trust_boundary",
+            "cases": [
+              "잠금·포커스 세션 변경 시 자동 표시",
+              "일반 세션에서 자동 표시"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_2_cost",
+            "cases": [
+              "터치 후 물리 키 입력 또는 고정 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 터치 시 열리고 물리 입력 시 숨김, 고정 시 유지"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_2_reach",
+            "cases": [
+              "터치 후 물리 키 입력 또는 고정 → 터치 시 열리고 물리 입력 시 숨김, 고정 시 유지"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 터치 입력란과 기존 물리 키보드"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-OS-3",
+      "title": "연결 억제",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-os-3",
+      "observation": {
+        "given": "터치 입력란과 기존 물리 키보드",
+        "when": "물리 키보드 연결 상태에서 자동 표시 금지 토글",
+        "then": "자동 표시는 억제하되 수동 호출 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_3_input_classes",
+            "cases": [
+              "터치 입력란과 기존 물리 키보드 / 물리 키보드 연결 상태에서 자동 표시 금지 토글",
+              "연결 억제 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_3_state_order",
+            "cases": [
+              "물리 키보드 연결 상태에서 자동 표시 금지 토글 직후",
+              "앱과 장치 전환 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_3_dependency_failure",
+            "cases": [
+              "물리 키보드 연결 상태에서 자동 표시 금지 토글 도중 장애 주입: 조합 프로토콜 미지원"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_3_trust_boundary",
+            "cases": [
+              "잠금·포커스 세션 변경 시 연결 억제",
+              "일반 세션에서 연결 억제"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_3_cost",
+            "cases": [
+              "물리 키보드 연결 상태에서 자동 표시 금지 토글 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 자동 표시는 억제하되 수동 호출 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_3_reach",
+            "cases": [
+              "물리 키보드 연결 상태에서 자동 표시 금지 토글 → 자동 표시는 억제하되 수동 호출 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 터치 입력란과 기존 물리 키보드"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-OS-4",
+      "title": "앱 프로필",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-os-4",
+      "observation": {
+        "given": "터치 입력란과 기존 물리 키보드",
+        "when": "카테고리 설정 후 앱 예외와 수동 선택",
+        "then": "배열·기능키·교정·사전·모델·문체·클라우드 권한은 앱 자동 전환에 예외·수동 우선 적용, 식별 불가 시 수동 선택"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_4_input_classes",
+            "cases": [
+              "터치 입력란과 기존 물리 키보드 / 카테고리 설정 후 앱 예외와 수동 선택",
+              "앱 프로필 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_4_state_order",
+            "cases": [
+              "카테고리 설정 후 앱 예외와 수동 선택 직후",
+              "앱과 장치 전환 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_4_dependency_failure",
+            "cases": [
+              "카테고리 설정 후 앱 예외와 수동 선택 도중 장애 주입: 조합 프로토콜 미지원"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_4_trust_boundary",
+            "cases": [
+              "잠금·포커스 세션 변경 시 앱 프로필",
+              "일반 세션에서 앱 프로필"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_4_cost",
+            "cases": [
+              "카테고리 설정 후 앱 예외와 수동 선택 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 배열·기능키·교정·사전·모델·문체·클라우드 권한은 앱 자동 전환에 예외·수동 우선 적용, 식별 불가 시 수동 선택"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_4_reach",
+            "cases": [
+              "카테고리 설정 후 앱 예외와 수동 선택 → 배열·기능키·교정·사전·모델·문체·클라우드 권한은 앱 자동 전환에 예외·수동 우선 적용, 식별 불가 시 수동 선택"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 터치 입력란과 기존 물리 키보드"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-OS-5",
+      "title": "코딩 정책",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-os-5",
+      "observation": {
+        "given": "터치 입력란과 기존 물리 키보드",
+        "when": "터미널에서 변수와 따옴표 입력",
+        "then": "원문 유지, 자동 대문자·교정·띄어쓰기·스마트 따옴표 끄고 들여쓰기와 기호 노출"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_5_input_classes",
+            "cases": [
+              "터치 입력란과 기존 물리 키보드 / 터미널에서 변수와 따옴표 입력",
+              "코딩 정책 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_5_state_order",
+            "cases": [
+              "터미널에서 변수와 따옴표 입력 직후",
+              "앱과 장치 전환 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_5_dependency_failure",
+            "cases": [
+              "터미널에서 변수와 따옴표 입력 도중 장애 주입: 조합 프로토콜 미지원"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_5_trust_boundary",
+            "cases": [
+              "잠금·포커스 세션 변경 시 코딩 정책",
+              "일반 세션에서 코딩 정책"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_5_cost",
+            "cases": [
+              "터미널에서 변수와 따옴표 입력 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_5_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 원문 유지, 자동 대문자·교정·띄어쓰기·스마트 따옴표 끄고 들여쓰기와 기호 노출"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_5_reach",
+            "cases": [
+              "터미널에서 변수와 따옴표 입력 → 원문 유지, 자동 대문자·교정·띄어쓰기·스마트 따옴표 끄고 들여쓰기와 기호 노출"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 터치 입력란과 기존 물리 키보드"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-OS-6",
+      "title": "로그인과 잠금",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-os-6",
+      "observation": {
+        "given": "터치 입력란과 기존 물리 키보드",
+        "when": "세션 시작 전과 잠금 중 문자·숫자·언어 전환",
+        "then": "제한 입력만 제공, 개인화·기록·음성·클립보드·클라우드·사용자 매크로 차단"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_6_input_classes",
+            "cases": [
+              "잠금·로그인 창",
+              "터치 입력란과 기존 물리 키보드 / 세션 시작 전과 잠금 중 문자·숫자·언어 전환",
+              "로그인과 잠금 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_6_state_order",
+            "cases": [
+              "일반 세션에서 화면 잠금",
+              "세션 시작 전과 잠금 중 문자·숫자·언어 전환 직후",
+              "앱과 장치 전환 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_6_dependency_failure",
+            "cases": [
+              "서비스 불능 시 시스템 키보드 접근 점검",
+              "세션 시작 전과 잠금 중 문자·숫자·언어 전환 도중 장애 주입: 조합 프로토콜 미지원"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_6_trust_boundary",
+            "cases": [
+              "개인 사전 및 외부 요청 0건",
+              "잠금·포커스 세션 변경 시 로그인과 잠금",
+              "일반 세션에서 로그인과 잠금"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_6_cost",
+            "cases": [
+              "세션 시작 전과 잠금 중 문자·숫자·언어 전환 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_6_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 제한 입력만 제공, 개인화·기록·음성·클립보드·클라우드·사용자 매크로 차단"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/os.rs::req_os_6_reach",
+            "cases": [
+              "세션 시작 전과 잠금 중 문자·숫자·언어 전환 → 제한 입력만 제공, 개인화·기록·음성·클립보드·클라우드·사용자 매크로 차단"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 터치 입력란과 기존 물리 키보드"
+          }
+        }
+      ],
+      "seams": [
+        "both:focus-session"
+      ]
+    },
+    {
+      "id": "REQ-PERF-1",
+      "title": "표시 지연",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-perf-1",
+      "observation": {
+        "given": "Bazzite와 Surface 각각",
+        "when": "터치부터 앱 문자 표시까지 각각 계측",
+        "then": "두 장비에서 각각 P95 30ms 이하"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_1_input_classes",
+            "cases": [
+              "Bazzite와 Surface 각각 / 터치부터 앱 문자 표시까지 각각 계측",
+              "표시 지연 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_1_state_order",
+            "cases": [
+              "터치부터 앱 문자 표시까지 각각 계측 직후",
+              "연속 입력과 백그라운드 추론 경합 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_1_dependency_failure",
+            "cases": [
+              "터치부터 앱 문자 표시까지 각각 계측 도중 장애 주입: 가속기 사용 불가"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_1_trust_boundary",
+            "cases": [
+              "계측 중 개인 텍스트 노출 시 표시 지연",
+              "일반 세션에서 표시 지연"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_1_cost",
+            "cases": [
+              "터치부터 앱 문자 표시까지 각각 계측 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 두 장비에서 각각 P95 30ms 이하"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_1_reach",
+            "cases": [
+              "터치부터 앱 문자 표시까지 각각 계측 → 두 장비에서 각각 P95 30ms 이하"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / Bazzite와 Surface 각각"
+          }
+        }
+      ],
+      "seams": [
+        "both:input-latency"
+      ]
+    },
+    {
+      "id": "REQ-PERF-2",
+      "title": "후보 지연",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-perf-2",
+      "observation": {
+        "given": "Bazzite와 Surface 각각",
+        "when": "터치부터 기본 후보 표시까지 각각 계측",
+        "then": "두 장비에서 각각 P95 60ms 이하"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_2_input_classes",
+            "cases": [
+              "Bazzite와 Surface 각각 / 터치부터 기본 후보 표시까지 각각 계측",
+              "후보 지연 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_2_state_order",
+            "cases": [
+              "터치부터 기본 후보 표시까지 각각 계측 직후",
+              "연속 입력과 백그라운드 추론 경합 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_2_dependency_failure",
+            "cases": [
+              "터치부터 기본 후보 표시까지 각각 계측 도중 장애 주입: 가속기 사용 불가"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_2_trust_boundary",
+            "cases": [
+              "계측 중 개인 텍스트 노출 시 후보 지연",
+              "일반 세션에서 후보 지연"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_2_cost",
+            "cases": [
+              "터치부터 기본 후보 표시까지 각각 계측 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 두 장비에서 각각 P95 60ms 이하"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_2_reach",
+            "cases": [
+              "터치부터 기본 후보 표시까지 각각 계측 → 두 장비에서 각각 P95 60ms 이하"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / Bazzite와 Surface 각각"
+          }
+        }
+      ],
+      "seams": [
+        "both:input-latency"
+      ]
+    },
+    {
+      "id": "REQ-PERF-3",
+      "title": "CPU 기준",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-perf-3",
+      "observation": {
+        "given": "Bazzite와 Surface 각각",
+        "when": "GPU·NPU 추론 가속 없이 실행",
+        "then": "CPU로 기본 기능 동작, 가속은 선택"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_3_input_classes",
+            "cases": [
+              "Bazzite와 Surface 각각 / GPU·NPU 추론 가속 없이 실행",
+              "CPU 기준 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_3_state_order",
+            "cases": [
+              "GPU·NPU 추론 가속 없이 실행 직후",
+              "연속 입력과 백그라운드 추론 경합 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_3_dependency_failure",
+            "cases": [
+              "GPU·NPU 추론 가속 없이 실행 도중 장애 주입: 가속기 사용 불가"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_3_trust_boundary",
+            "cases": [
+              "계측 중 개인 텍스트 노출 시 CPU 기준",
+              "일반 세션에서 CPU 기준"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_3_cost",
+            "cases": [
+              "GPU·NPU 추론 가속 없이 실행 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: CPU로 기본 기능 동작, 가속은 선택"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_3_reach",
+            "cases": [
+              "GPU·NPU 추론 가속 없이 실행 → CPU로 기본 기능 동작, 가속은 선택"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / Bazzite와 Surface 각각"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-PERF-4",
+      "title": "절전",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-perf-4",
+      "observation": {
+        "given": "Bazzite와 Surface 각각",
+        "when": "배터리 절약 모드 전환",
+        "then": "입력·스와이프·교정 유지, 배경 추론·애니메이션·미사용 모델 자원 절감"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_4_input_classes",
+            "cases": [
+              "Bazzite와 Surface 각각 / 배터리 절약 모드 전환",
+              "절전 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_4_state_order",
+            "cases": [
+              "배터리 절약 모드 전환 직후",
+              "연속 입력과 백그라운드 추론 경합 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_4_dependency_failure",
+            "cases": [
+              "배터리 절약 모드 전환 도중 장애 주입: 가속기 사용 불가"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_4_trust_boundary",
+            "cases": [
+              "계측 중 개인 텍스트 노출 시 절전",
+              "일반 세션에서 절전"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_4_cost",
+            "cases": [
+              "배터리 절약 모드 전환 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 입력·스와이프·교정 유지, 배경 추론·애니메이션·미사용 모델 자원 절감"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/perf.rs::req_perf_4_reach",
+            "cases": [
+              "배터리 절약 모드 전환 → 입력·스와이프·교정 유지, 배경 추론·애니메이션·미사용 모델 자원 절감"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / Bazzite와 Surface 각각"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-UI-1",
+      "title": "설정 접근",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ui-1",
+      "observation": {
+        "given": "GPUI 설정 앱과 사용자 데이터",
+        "when": "키보드에서 빠른 설정과 독립 앱 열기",
+        "then": "즉시 설정과 전체 설정 GUI 제공"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_1_input_classes",
+            "cases": [
+              "GPUI 설정 앱과 사용자 데이터 / 키보드에서 빠른 설정과 독립 앱 열기",
+              "설정 접근 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_1_state_order",
+            "cases": [
+              "키보드에서 빠른 설정과 독립 앱 열기 직후",
+              "저장·재시작·복원 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_1_dependency_failure",
+            "cases": [
+              "키보드에서 빠른 설정과 독립 앱 열기 도중 장애 주입: 읽을 수 없는 파일"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_1_trust_boundary",
+            "cases": [
+              "외부 설정 파일·클립보드 시 설정 접근",
+              "일반 세션에서 설정 접근"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_1_cost",
+            "cases": [
+              "키보드에서 빠른 설정과 독립 앱 열기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 즉시 설정과 전체 설정 GUI 제공"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_1_reach",
+            "cases": [
+              "키보드에서 빠른 설정과 독립 앱 열기 → 즉시 설정과 전체 설정 GUI 제공"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / GPUI 설정 앱과 사용자 데이터"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-UI-2",
+      "title": "배열 편집",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ui-2",
+      "observation": {
+        "given": "GPUI 설정 앱과 사용자 데이터",
+        "when": "키 이동·크기·간격·동작·레이어 변경 후 내보내고 재입력",
+        "then": "시각적 편집·미리보기·입력 테스트와 설정 왕복 지원"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_2_input_classes",
+            "cases": [
+              "GPUI 설정 앱과 사용자 데이터 / 키 이동·크기·간격·동작·레이어 변경 후 내보내고 재입력",
+              "배열 편집 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_2_state_order",
+            "cases": [
+              "키 이동·크기·간격·동작·레이어 변경 후 내보내고 재입력 직후",
+              "저장·재시작·복원 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_2_dependency_failure",
+            "cases": [
+              "키 이동·크기·간격·동작·레이어 변경 후 내보내고 재입력 도중 장애 주입: 읽을 수 없는 파일"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_2_trust_boundary",
+            "cases": [
+              "외부 설정 파일·클립보드 시 배열 편집",
+              "일반 세션에서 배열 편집"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_2_cost",
+            "cases": [
+              "키 이동·크기·간격·동작·레이어 변경 후 내보내고 재입력 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 시각적 편집·미리보기·입력 테스트와 설정 왕복 지원"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_2_reach",
+            "cases": [
+              "키 이동·크기·간격·동작·레이어 변경 후 내보내고 재입력 → 시각적 편집·미리보기·입력 테스트와 설정 왕복 지원"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / GPUI 설정 앱과 사용자 데이터"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-UI-3",
+      "title": "확장팩",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ui-3",
+      "observation": {
+        "given": "GPUI 설정 앱과 사용자 데이터",
+        "when": "레이아웃·사전·테마·제스처·프로필 팩 설치",
+        "then": "선언형 데이터만 수용하고 임의 실행 코드 금지"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_3_input_classes",
+            "cases": [
+              "GPUI 설정 앱과 사용자 데이터 / 레이아웃·사전·테마·제스처·프로필 팩 설치",
+              "확장팩 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_3_state_order",
+            "cases": [
+              "레이아웃·사전·테마·제스처·프로필 팩 설치 직후",
+              "저장·재시작·복원 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_3_dependency_failure",
+            "cases": [
+              "레이아웃·사전·테마·제스처·프로필 팩 설치 도중 장애 주입: 읽을 수 없는 파일"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_3_trust_boundary",
+            "cases": [
+              "외부 설정 파일·클립보드 시 확장팩",
+              "일반 세션에서 확장팩"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_3_cost",
+            "cases": [
+              "레이아웃·사전·테마·제스처·프로필 팩 설치 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 선언형 데이터만 수용하고 임의 실행 코드 금지"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_3_reach",
+            "cases": [
+              "레이아웃·사전·테마·제스처·프로필 팩 설치 → 선언형 데이터만 수용하고 임의 실행 코드 금지"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / GPUI 설정 앱과 사용자 데이터"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-UI-4",
+      "title": "외관",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ui-4",
+      "observation": {
+        "given": "GPUI 설정 앱과 사용자 데이터",
+        "when": "시스템 테마 변경 및 개별 설정",
+        "then": "색상·글꼴·키 모양·투명도·고대비·궤적·피드백·애니메이션 강도 조절"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_4_input_classes",
+            "cases": [
+              "GPUI 설정 앱과 사용자 데이터 / 시스템 테마 변경 및 개별 설정",
+              "외관 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_4_state_order",
+            "cases": [
+              "시스템 테마 변경 및 개별 설정 직후",
+              "저장·재시작·복원 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_4_dependency_failure",
+            "cases": [
+              "시스템 테마 변경 및 개별 설정 도중 장애 주입: 읽을 수 없는 파일"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_4_trust_boundary",
+            "cases": [
+              "외부 설정 파일·클립보드 시 외관",
+              "일반 세션에서 외관"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_4_cost",
+            "cases": [
+              "시스템 테마 변경 및 개별 설정 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 색상·글꼴·키 모양·투명도·고대비·궤적·피드백·애니메이션 강도 조절"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_4_reach",
+            "cases": [
+              "시스템 테마 변경 및 개별 설정 → 색상·글꼴·키 모양·투명도·고대비·궤적·피드백·애니메이션 강도 조절"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / GPUI 설정 앱과 사용자 데이터"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-UI-5",
+      "title": "클립보드",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ui-5",
+      "observation": {
+        "given": "GPUI 설정 앱과 사용자 데이터",
+        "when": "기록 동의 전후 복사 및 만료",
+        "then": "기본 기록 끔, 동의 후 기록·검색·고정·자동 만료와 민감 데이터 제외"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_5_input_classes",
+            "cases": [
+              "GPUI 설정 앱과 사용자 데이터 / 기록 동의 전후 복사 및 만료",
+              "클립보드 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_5_state_order",
+            "cases": [
+              "기록 동의 전후 복사 및 만료 직후",
+              "저장·재시작·복원 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_5_dependency_failure",
+            "cases": [
+              "기록 동의 전후 복사 및 만료 도중 장애 주입: 읽을 수 없는 파일"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_5_trust_boundary",
+            "cases": [
+              "외부 설정 파일·클립보드 시 클립보드",
+              "일반 세션에서 클립보드"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_5_cost",
+            "cases": [
+              "기록 동의 전후 복사 및 만료 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_5_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 기본 기록 끔, 동의 후 기록·검색·고정·자동 만료와 민감 데이터 제외"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_5_reach",
+            "cases": [
+              "기록 동의 전후 복사 및 만료 → 기본 기록 끔, 동의 후 기록·검색·고정·자동 만료와 민감 데이터 제외"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / GPUI 설정 앱과 사용자 데이터"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-UI-6",
+      "title": "텍스트 도구",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ui-6",
+      "observation": {
+        "given": "GPUI 설정 앱과 사용자 데이터",
+        "when": "문서에서 보조 도구 열기",
+        "then": "이모지 검색·최근 사용, 스니펫·상용구·특수문자 검색 제공"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_6_input_classes",
+            "cases": [
+              "GPUI 설정 앱과 사용자 데이터 / 문서에서 보조 도구 열기",
+              "텍스트 도구 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_6_state_order",
+            "cases": [
+              "문서에서 보조 도구 열기 직후",
+              "저장·재시작·복원 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_6_dependency_failure",
+            "cases": [
+              "문서에서 보조 도구 열기 도중 장애 주입: 읽을 수 없는 파일"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_6_trust_boundary",
+            "cases": [
+              "외부 설정 파일·클립보드 시 텍스트 도구",
+              "일반 세션에서 텍스트 도구"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_6_cost",
+            "cases": [
+              "문서에서 보조 도구 열기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_6_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 이모지 검색·최근 사용, 스니펫·상용구·특수문자 검색 제공"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_6_reach",
+            "cases": [
+              "문서에서 보조 도구 열기 → 이모지 검색·최근 사용, 스니펫·상용구·특수문자 검색 제공"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / GPUI 설정 앱과 사용자 데이터"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-UI-7",
+      "title": "백업",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-ui-7",
+      "observation": {
+        "given": "GPUI 설정 앱과 사용자 데이터",
+        "when": "설정·배열·프로필·개인 사전 수동 내보내기와 복원",
+        "then": "선택 데이터 복원, API 키 등 비밀정보 기본 제외"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_7_input_classes",
+            "cases": [
+              "GPUI 설정 앱과 사용자 데이터 / 설정·배열·프로필·개인 사전 수동 내보내기와 복원",
+              "백업 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_7_state_order",
+            "cases": [
+              "설정·배열·프로필·개인 사전 수동 내보내기와 복원 직후",
+              "저장·재시작·복원 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_7_dependency_failure",
+            "cases": [
+              "설정·배열·프로필·개인 사전 수동 내보내기와 복원 도중 장애 주입: 읽을 수 없는 파일"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_7_trust_boundary",
+            "cases": [
+              "외부 설정 파일·클립보드 시 백업",
+              "일반 세션에서 백업"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_7_cost",
+            "cases": [
+              "설정·배열·프로필·개인 사전 수동 내보내기와 복원 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_7_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 선택 데이터 복원, API 키 등 비밀정보 기본 제외"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/ui.rs::req_ui_7_reach",
+            "cases": [
+              "설정·배열·프로필·개인 사전 수동 내보내기와 복원 → 선택 데이터 복원, API 키 등 비밀정보 기본 제외"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / GPUI 설정 앱과 사용자 데이터"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-1",
+      "title": "설치 안내",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-1",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "모델 없이 마이크 누른 뒤 설정 완료",
+        "then": "설정에서 선택 다운로드·설치 가능, 첫 호출은 안내만 하고 다음 명시적 호출 전에는 녹음하지 않음"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_1_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 모델 없이 마이크 누른 뒤 설정 완료",
+              "설치 안내 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_1_state_order",
+            "cases": [
+              "모델 없이 마이크 누른 뒤 설정 완료 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_1_dependency_failure",
+            "cases": [
+              "모델 없이 마이크 누른 뒤 설정 완료 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_1_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 설치 안내",
+              "일반 세션에서 설치 안내"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_1_cost",
+            "cases": [
+              "모델 없이 마이크 누른 뒤 설정 완료 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_1_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 설정에서 선택 다운로드·설치 가능, 첫 호출은 안내만 하고 다음 명시적 호출 전에는 녹음하지 않음"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_1_reach",
+            "cases": [
+              "모델 없이 마이크 누른 뒤 설정 완료 → 설정에서 선택 다운로드·설치 가능, 첫 호출은 안내만 하고 다음 명시적 호출 전에는 녹음하지 않음"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-2",
+      "title": "모델 선택",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-2",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "설정에서 기본 음성 모델 교체",
+        "then": "Cohere Transcribe 2 Nano를 기본 지원 대상으로 두고 설치된 모델 지원 언어로 동작"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_2_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 설정에서 기본 음성 모델 교체",
+              "모델 선택 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_2_state_order",
+            "cases": [
+              "설정에서 기본 음성 모델 교체 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_2_dependency_failure",
+            "cases": [
+              "설정에서 기본 음성 모델 교체 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_2_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 모델 선택",
+              "일반 세션에서 모델 선택"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_2_cost",
+            "cases": [
+              "설정에서 기본 음성 모델 교체 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_2_observability",
+            "cases": [
+              "원문 기록 없이 관찰: Cohere Transcribe 2 Nano를 기본 지원 대상으로 두고 설치된 모델 지원 언어로 동작"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_2_reach",
+            "cases": [
+              "설정에서 기본 음성 모델 교체 → Cohere Transcribe 2 Nano를 기본 지원 대상으로 두고 설치된 모델 지원 언어로 동작"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-3",
+      "title": "호출",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-3",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "마이크 탭·길게 누르기·전역 단축키·토글 사용",
+        "then": "화면 키보드 없이도 전역 호출 가능, 단축키만 끌 수 있음"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_3_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 마이크 탭·길게 누르기·전역 단축키·토글 사용",
+              "호출 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_3_state_order",
+            "cases": [
+              "마이크 탭·길게 누르기·전역 단축키·토글 사용 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_3_dependency_failure",
+            "cases": [
+              "마이크 탭·길게 누르기·전역 단축키·토글 사용 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_3_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 호출",
+              "일반 세션에서 호출"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_3_cost",
+            "cases": [
+              "마이크 탭·길게 누르기·전역 단축키·토글 사용 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_3_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 화면 키보드 없이도 전역 호출 가능, 단축키만 끌 수 있음"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_3_reach",
+            "cases": [
+              "마이크 탭·길게 누르기·전역 단축키·토글 사용 → 화면 키보드 없이도 전역 호출 가능, 단축키만 끌 수 있음"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-4",
+      "title": "음성 비활성화",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-4",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "전체 음성 스위치 끄기",
+        "then": "마이크 버튼 숨김, 인식과 모델 사용 중단"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_4_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 전체 음성 스위치 끄기",
+              "음성 비활성화 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_4_state_order",
+            "cases": [
+              "전체 음성 스위치 끄기 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_4_dependency_failure",
+            "cases": [
+              "전체 음성 스위치 끄기 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_4_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 음성 비활성화",
+              "일반 세션에서 음성 비활성화"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_4_cost",
+            "cases": [
+              "전체 음성 스위치 끄기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_4_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 마이크 버튼 숨김, 인식과 모델 사용 중단"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_4_reach",
+            "cases": [
+              "전체 음성 스위치 끄기 → 마이크 버튼 숨김, 인식과 모델 사용 중단"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-5",
+      "title": "콜드 시작",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-5",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "설치된 모델을 처음 호출하며 즉시 말하기",
+        "then": "로딩 중 녹음임을 표시하고 메모리 버퍼를 이어 처리, 인식 표시와 구별, 취소 시 폐기"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_5_input_classes",
+            "cases": [
+              "음성 켜짐과 꺼짐",
+              "마이크와 현재 문서 / 설치된 모델을 처음 호출하며 즉시 말하기",
+              "콜드 시작 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_5_state_order",
+            "cases": [
+              "로딩 중 취소 후 재호출",
+              "설치된 모델을 처음 호출하며 즉시 말하기 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_5_dependency_failure",
+            "cases": [
+              "해제 실패 시 녹음 중단 확인",
+              "설치된 모델을 처음 호출하며 즉시 말하기 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_5_trust_boundary",
+            "cases": [
+              "종료 후 음성 버퍼 잔존 검사",
+              "다른 앱 또는 잠금 화면 시 콜드 시작",
+              "일반 세션에서 콜드 시작"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_5_cost",
+            "cases": [
+              "설치된 모델을 처음 호출하며 즉시 말하기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_5_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 로딩 중 녹음임을 표시하고 메모리 버퍼를 이어 처리, 인식 표시와 구별, 취소 시 폐기"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_5_reach",
+            "cases": [
+              "설치된 모델을 처음 호출하며 즉시 말하기 → 로딩 중 녹음임을 표시하고 메모리 버퍼를 이어 처리, 인식 표시와 구별, 취소 시 폐기"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-6",
+      "title": "모델 수명",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-6",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "호출 후 사용을 멈추고 60초 경과",
+        "then": "양자화 모델을 필요할 때 로드하고 미사용 시 해제"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_6_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 호출 후 사용을 멈추고 60초 경과",
+              "모델 수명 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_6_state_order",
+            "cases": [
+              "호출 후 사용을 멈추고 60초 경과 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_6_dependency_failure",
+            "cases": [
+              "호출 후 사용을 멈추고 60초 경과 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_6_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 모델 수명",
+              "일반 세션에서 모델 수명"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_6_cost",
+            "cases": [
+              "호출 후 사용을 멈추고 60초 경과 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_6_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 양자화 모델을 필요할 때 로드하고 미사용 시 해제"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_6_reach",
+            "cases": [
+              "호출 후 사용을 멈추고 60초 경과 → 양자화 모델을 필요할 때 로드하고 미사용 시 해제"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-7",
+      "title": "스트리밍",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-7",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "실시간 지원 모델에 말하기",
+        "then": "미확정 조합을 즉시 표시하고 확정 구간 자동 삽입, 확인이나 Enter 전송 없음"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_7_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 실시간 지원 모델에 말하기",
+              "스트리밍 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_7_state_order",
+            "cases": [
+              "실시간 지원 모델에 말하기 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_7_dependency_failure",
+            "cases": [
+              "실시간 지원 모델에 말하기 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_7_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 스트리밍",
+              "일반 세션에서 스트리밍"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_7_cost",
+            "cases": [
+              "실시간 지원 모델에 말하기 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_7_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 미확정 조합을 즉시 표시하고 확정 구간 자동 삽입, 확인이나 Enter 전송 없음"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_7_reach",
+            "cases": [
+              "실시간 지원 모델에 말하기 → 미확정 조합을 즉시 표시하고 확정 구간 자동 삽입, 확인이나 Enter 전송 없음"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-8",
+      "title": "배치",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-8",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "비스트리밍 발화 사이에 무음 발생",
+        "then": "Silero VAD로 분할한 발화를 자동 삽입"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_8_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 비스트리밍 발화 사이에 무음 발생",
+              "배치 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_8_state_order",
+            "cases": [
+              "비스트리밍 발화 사이에 무음 발생 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_8_dependency_failure",
+            "cases": [
+              "비스트리밍 발화 사이에 무음 발생 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_8_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 배치",
+              "일반 세션에서 배치"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_8_cost",
+            "cases": [
+              "비스트리밍 발화 사이에 무음 발생 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_8_observability",
+            "cases": [
+              "원문 기록 없이 관찰: Silero VAD로 분할한 발화를 자동 삽입"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_8_reach",
+            "cases": [
+              "비스트리밍 발화 사이에 무음 발생 → Silero VAD로 분할한 발화를 자동 삽입"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-9",
+      "title": "모의 스트리밍",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-9",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "배치 모델 반복 인식 결과 변경",
+        "then": "SimulWhisper 방식으로 안정된 구간만 삽입하고 나머지는 키보드에서만 미리보기"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_9_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 배치 모델 반복 인식 결과 변경",
+              "모의 스트리밍 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_9_state_order",
+            "cases": [
+              "배치 모델 반복 인식 결과 변경 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_9_dependency_failure",
+            "cases": [
+              "배치 모델 반복 인식 결과 변경 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_9_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 모의 스트리밍",
+              "일반 세션에서 모의 스트리밍"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_9_cost",
+            "cases": [
+              "배치 모델 반복 인식 결과 변경 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_9_observability",
+            "cases": [
+              "원문 기록 없이 관찰: SimulWhisper 방식으로 안정된 구간만 삽입하고 나머지는 키보드에서만 미리보기"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_9_reach",
+            "cases": [
+              "배치 모델 반복 인식 결과 변경 → SimulWhisper 방식으로 안정된 구간만 삽입하고 나머지는 키보드에서만 미리보기"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-10",
+      "title": "교정 기억",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-10",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "음성 입력 직후 고유명사 수정 후 같은 문맥에서 다시 발화",
+        "then": "앱·문맥별 교정을 로컬 학습하여 재적용, 취소 및 삭제 가능"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_10_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 음성 입력 직후 고유명사 수정 후 같은 문맥에서 다시 발화",
+              "교정 기억 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_10_state_order",
+            "cases": [
+              "음성 입력 직후 고유명사 수정 후 같은 문맥에서 다시 발화 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_10_dependency_failure",
+            "cases": [
+              "음성 입력 직후 고유명사 수정 후 같은 문맥에서 다시 발화 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_10_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 교정 기억",
+              "일반 세션에서 교정 기억"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_10_cost",
+            "cases": [
+              "음성 입력 직후 고유명사 수정 후 같은 문맥에서 다시 발화 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_10_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 앱·문맥별 교정을 로컬 학습하여 재적용, 취소 및 삭제 가능"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_10_reach",
+            "cases": [
+              "음성 입력 직후 고유명사 수정 후 같은 문맥에서 다시 발화 → 앱·문맥별 교정을 로컬 학습하여 재적용, 취소 및 삭제 가능"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-11",
+      "title": "문체 처리",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-11",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "코딩·메일 프로필에서 발화",
+        "then": "기본 원문 유지, 정리 활성 시 확정 구간별 처리 또는 전체 발화 후 처리 선택"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_11_input_classes",
+            "cases": [
+              "마이크와 현재 문서 / 코딩·메일 프로필에서 발화",
+              "문체 처리 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_11_state_order",
+            "cases": [
+              "코딩·메일 프로필에서 발화 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_11_dependency_failure",
+            "cases": [
+              "코딩·메일 프로필에서 발화 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_11_trust_boundary",
+            "cases": [
+              "다른 앱 또는 잠금 화면 시 문체 처리",
+              "일반 세션에서 문체 처리"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_11_cost",
+            "cases": [
+              "코딩·메일 프로필에서 발화 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_11_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 기본 원문 유지, 정리 활성 시 확정 구간별 처리 또는 전체 발화 후 처리 선택"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_11_reach",
+            "cases": [
+              "코딩·메일 프로필에서 발화 → 기본 원문 유지, 정리 활성 시 확정 구간별 처리 또는 전체 발화 후 처리 선택"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-VOICE-12",
+      "title": "대상 변경",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-12",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "포커스나 같은 앱 내 입력 대상 변경",
+        "then": "수집 중단, 마지막 발화는 원래 대상에만 마무리하고 새 대상에 전송하지 않음"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_12_input_classes",
+            "cases": [
+              "동일 앱의 다른 입력란",
+              "마이크와 현재 문서 / 포커스나 같은 앱 내 입력 대상 변경",
+              "대상 변경 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_12_state_order",
+            "cases": [
+              "앱 전환 직후 최종 결과 지연 도착",
+              "포커스나 같은 앱 내 입력 대상 변경 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_12_dependency_failure",
+            "cases": [
+              "원래 입력 객체 소멸",
+              "포커스나 같은 앱 내 입력 대상 변경 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_12_trust_boundary",
+            "cases": [
+              "새 창으로 전송된 문자열 0건",
+              "다른 앱 또는 잠금 화면 시 대상 변경",
+              "일반 세션에서 대상 변경"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_12_cost",
+            "cases": [
+              "포커스나 같은 앱 내 입력 대상 변경 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_12_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 수집 중단, 마지막 발화는 원래 대상에만 마무리하고 새 대상에 전송하지 않음"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_12_reach",
+            "cases": [
+              "포커스나 같은 앱 내 입력 대상 변경 → 수집 중단, 마지막 발화는 원래 대상에만 마무리하고 새 대상에 전송하지 않음"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ],
+      "seams": [
+        "both:focus-session"
+      ]
+    },
+    {
+      "id": "REQ-VOICE-13",
+      "title": "복구 유효시간",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss.md#req-voice-13",
+      "observation": {
+        "given": "마이크와 현재 문서",
+        "when": "원래 대상 입력 실패 후 복귀·잠금·60초 경과",
+        "then": "메모리에서만 수동 복구 기회 제공, 잠금 또는 60초에 폐기, 자동 복사 금지"
+      },
+      "rows": [
+        {
+          "lens": "input_classes",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_13_input_classes",
+            "cases": [
+              "59초 및 60초",
+              "마이크와 현재 문서 / 원래 대상 입력 실패 후 복귀·잠금·60초 경과",
+              "복구 유효시간 적용 전 기준 상태"
+            ]
+          }
+        },
+        {
+          "lens": "state_order",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_13_state_order",
+            "cases": [
+              "재접근 전 화면 잠금",
+              "원래 대상 입력 실패 후 복귀·잠금·60초 경과 직후",
+              "발화 도중 포커스 변경 후 재시도"
+            ]
+          }
+        },
+        {
+          "lens": "dependency_failure",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_13_dependency_failure",
+            "cases": [
+              "원래 대상 복구 실패 후 폐기",
+              "원래 대상 입력 실패 후 복귀·잠금·60초 경과 도중 장애 주입: 모델 로드 실패"
+            ]
+          }
+        },
+        {
+          "lens": "trust_boundary",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_13_trust_boundary",
+            "cases": [
+              "클립보드 및 디스크 기록 0건",
+              "다른 앱 또는 잠금 화면 시 복구 유효시간",
+              "일반 세션에서 복구 유효시간"
+            ]
+          }
+        },
+        {
+          "lens": "cost",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_13_cost",
+            "cases": [
+              "원래 대상 입력 실패 후 복귀·잠금·60초 경과 반복 중 지연·메모리·외부 호출량 확인"
+            ]
+          }
+        },
+        {
+          "lens": "observability",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_13_observability",
+            "cases": [
+              "원문 기록 없이 관찰: 메모리에서만 수동 복구 기회 제공, 잠금 또는 60초에 폐기, 자동 복사 금지"
+            ]
+          }
+        },
+        {
+          "lens": "reach",
+          "closure": {
+            "kind": "test",
+            "ref": "tests/acceptance/voice.rs::req_voice_13_reach",
+            "cases": [
+              "원래 대상 입력 실패 후 복귀·잠금·60초 경과 → 메모리에서만 수동 복구 기회 제공, 잠금 또는 60초에 폐기, 자동 복사 금지"
+            ],
+            "depth": "e2e",
+            "environment": "Bazzite KDE Wayland 및 Surface 실기 / 마이크와 현재 문서"
+          }
+        }
+      ],
+      "seams": [
+        "both:focus-session"
+      ]
+    }
+  ]
+}

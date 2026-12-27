@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "entries": {
+    "docs/requirements/gauss.ledger.json": {
+      "bytes": 220731,
+      "kind": "ledger",
+      "sha256": "683ef6cd554a98ad84ba2cc01ba749da9a198d8303314b62bc238a052c94e830",
+      "updated_at": "2026-12-27T01:34:08Z",
+      "writer_action": "apply",
+      "approval": null
+    }
+  }
+}
