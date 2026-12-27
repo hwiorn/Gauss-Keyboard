@@ -534,3 +534,55 @@ fn data_dir_persistence_calibration_reset_and_sensitive_suppression() {
     }
     let _ = std::fs::remove_dir_all(&unique);
 }
+
+#[test]
+fn voice_cleanup_register_prompt_and_sensitive_suppression() {
+    unsafe {
+        let eng = gauss_mobile_new();
+        let text = CString::new("음… 어제 어머니랑 회의했습니다").unwrap();
+        let polite = CString::new("polite").unwrap();
+        let formal = CString::new("formal").unwrap();
+        let inline = CString::new("inline").unwrap();
+
+        let res = take_json(gauss_mobile_voice_cleanup(
+            eng,
+            text.as_ptr(),
+            polite.as_ptr(),
+            inline.as_ptr(),
+            true,
+        ));
+        assert_eq!(res["allowed"], true);
+        assert_eq!(res["text"], "어제 어머니랑 회의했습니다");
+        assert!(res["prompt"].as_str().unwrap().contains("해요체"));
+        assert!(!res["feedback"].as_str().unwrap().is_empty());
+
+        let res_formal = take_json(gauss_mobile_voice_cleanup(
+            eng,
+            text.as_ptr(),
+            formal.as_ptr(),
+            inline.as_ptr(),
+            true,
+        ));
+        assert_eq!(res_formal["allowed"], true);
+        assert!(res_formal["prompt"].as_str().unwrap().contains("합쇼체"));
+
+        // Sensitive field blocks voice cleanup completely
+        gauss_mobile_set_sensitive(eng, true);
+        let blocked = take_json(gauss_mobile_voice_cleanup(
+            eng,
+            text.as_ptr(),
+            polite.as_ptr(),
+            inline.as_ptr(),
+            true,
+        ));
+        assert_eq!(blocked["allowed"], false);
+        assert_eq!(blocked["text"], "");
+        assert_eq!(blocked["prompt"], "");
+        assert_eq!(
+            blocked["feedback"],
+            "민감한 입력란에서는 음성 정리가 차단됩니다"
+        );
+
+        gauss_mobile_free(eng);
+    }
+}

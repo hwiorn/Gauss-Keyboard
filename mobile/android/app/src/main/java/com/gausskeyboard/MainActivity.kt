@@ -1,7 +1,9 @@
 package com.gausskeyboard
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -142,6 +144,74 @@ class MainActivity : Activity() {
         prefsCard.addView(calStatus)
         root.addView(prefsCard)
 
+        // Voice Input & Gauss Register Card
+        val voiceCard = makeCard(cardColor)
+        voiceCard.addView(sectionTitle("Voice Input & Gauss Register", inkColor))
+        voiceCard.addView(
+            makeSwitchRow("Voice Input (Master Switch)", prefs.voiceEnabled, inkColor) {
+                prefs.voiceEnabled = it
+            },
+        )
+        voiceCard.addView(
+            makeSwitchRow("Offline Filler Cleanup (어…/음…)", prefs.voiceFillerCleanup, inkColor) {
+                prefs.voiceFillerCleanup = it
+            },
+        )
+        val permGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val permStatus = TextView(this).apply {
+            text = if (permGranted) "Microphone permission: Granted" else "Microphone permission: Required for dictation"
+            setTextColor(mutedColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(2), 0, dp(6))
+        }
+        voiceCard.addView(
+            makePillButton(
+                if (permGranted) "Microphone Permission Granted" else "Grant Microphone Permission",
+                accentColor,
+                Color.WHITE,
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
+                    bottomMargin = dp(4)
+                }
+            },
+        )
+        voiceCard.addView(permStatus)
+
+        voiceCard.addView(sectionTitle("Default Voice Register", inkColor))
+        val regStatus = TextView(this).apply {
+            text = "Current: ${prefs.voiceRegister}"
+            setTextColor(mutedColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val regRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val regOptions = listOf(
+            "raw" to "원문",
+            "polite" to "해요",
+            "formal" to "합쇼",
+            "brief" to "보고",
+            "casual" to "반말",
+        )
+        for ((id, label) in regOptions) {
+            val active = prefs.voiceRegister == id
+            regRow.addView(
+                makePillButton(
+                    label,
+                    if (active) accentColor else Color.parseColor(if (dark) "#2C2C2E" else "#E5E7EB"),
+                    if (active) Color.WHITE else inkColor,
+                ) {
+                    prefs.voiceRegister = id
+                    regStatus.text = "Current: $id ($label)"
+                },
+                LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) },
+            )
+        }
+        voiceCard.addView(regRow)
+        voiceCard.addView(regStatus)
+        root.addView(voiceCard)
+
         // Secret-Free Backup Export / Import Card
         val backupCard = makeCard(cardColor)
         backupCard.addView(sectionTitle("Backup & Restore (Secret-Free JSON)", inkColor))
@@ -233,4 +303,8 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    companion object {
+        private const val REQ_RECORD_AUDIO = 101
+    }
 }

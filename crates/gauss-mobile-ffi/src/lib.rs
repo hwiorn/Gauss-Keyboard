@@ -7,6 +7,10 @@ use gauss_keyboard::{
     layouts::{Layout, LayoutComposer, OpenMoaDir, OpenMoaGesture},
     runtime::{Edit, Session},
     settings::Settings,
+    voice::{
+        cleanup_deterministic, compile_voice_prompt, sanitize_voice_output, Style, VoiceFormat,
+        VoiceRegister, VoiceStyleConfig,
+    },
 };
 pub use jni::*;
 use serde::Serialize;
@@ -23,6 +27,14 @@ struct MobileEvent {
     backspace: bool,
     delete_count: usize,
     suggestions: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct VoiceCleanupResult {
+    allowed: bool,
+    text: String,
+    prompt: String,
+    feedback: &'static str,
 }
 
 pub struct GaussMobileEngine {
@@ -111,6 +123,63 @@ impl GaussMobileEngine {
 
     fn reset_calibration(&mut self) {
         self.keyboard.reset_calibration();
+    }
+
+    fn voice_cleanup(
+        &self,
+        text: &str,
+        register: &str,
+        format: &str,
+        filler_cleanup: bool,
+    ) -> String {
+        if self.sensitive || self.session.restricted() {
+            return serde_json::to_string(&VoiceCleanupResult {
+                allowed: false,
+                text: String::new(),
+                prompt: String::new(),
+                feedback: "민감한 입력란에서는 음성 정리가 차단됩니다",
+            })
+            .unwrap_or_else(|_| {
+                "{\"allowed\":false,\"text\":\"\",\"prompt\":\"\",\"feedback\":\"\"}".into()
+            });
+        }
+        let reg = match register.to_ascii_lowercase().as_str() {
+            "casual" => VoiceRegister::Casual,
+            "polite" => VoiceRegister::Polite,
+            "formal" => VoiceRegister::Formal,
+            "brief" => VoiceRegister::Brief,
+            _ => VoiceRegister::Raw,
+        };
+        let fmt = match format.to_ascii_lowercase().as_str() {
+            "paragraph" => VoiceFormat::Paragraph,
+            "bullets" => VoiceFormat::Bullets,
+            _ => VoiceFormat::Inline,
+        };
+        let scope = if matches!(reg, VoiceRegister::Raw) && !filler_cleanup {
+            Style::Literal
+        } else {
+            Style::Whole
+        };
+        let cfg = VoiceStyleConfig {
+            scope,
+            register: reg,
+            format: fmt,
+            filler_cleanup,
+        }
+        .effective();
+        let cleaned = cleanup_deterministic(text, cfg);
+        let sanitized = sanitize_voice_output(&cleaned, cfg, false).unwrap_or_default();
+        let prompt = compile_voice_prompt(cfg);
+        let feedback = cfg.feedback(false);
+        serde_json::to_string(&VoiceCleanupResult {
+            allowed: true,
+            text: sanitized,
+            prompt,
+            feedback,
+        })
+        .unwrap_or_else(|_| {
+            "{\"allowed\":true,\"text\":\"\",\"prompt\":\"\",\"feedback\":\"\"}".into()
+        })
     }
 
     fn key_rows(&self, shifted: bool) -> String {
@@ -642,4 +711,28 @@ pub unsafe extern "C" fn gauss_mobile_reset_calibration(ptr: *mut GaussMobileEng
     if let Some(engine) = ptr.as_mut() {
         let _ = catch_unwind(AssertUnwindSafe(|| engine.reset_calibration()));
     }
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`; string args must be valid NUL-terminated C strings.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_voice_cleanup(
+    ptr: *mut GaussMobileEngine,
+    text_utf8: *const c_char,
+    register_utf8: *const c_char,
+    format_utf8: *const c_char,
+    filler_cleanup: bool,
+) -> *mut c_char {
+    let Some(engine) = ptr.as_ref() else {
+        return ptr::null_mut();
+    };
+    let Some(text) = str_arg(text_utf8) else {
+        return ptr::null_mut();
+    };
+    let register = str_arg(register_utf8).unwrap_or("raw");
+    let format = str_arg(format_utf8).unwrap_or("inline");
+    catch_unwind(AssertUnwindSafe(|| {
+        into_c_string(engine.voice_cleanup(text, register, format, filler_cleanup))
+    }))
+    .unwrap_or(ptr::null_mut())
 }

@@ -26,7 +26,10 @@ import kotlin.math.min
  * Includes Phase 2: offline personal persistence, GaussPrefs, per-app profiles,
  * opt-in privacy-aware ClipboardManager, and inline Emoji/Snippets/Clipboard drawer.
  */
-class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener {
+class GaussInputMethodService :
+    InputMethodService(),
+    GaussKeyboardView.Listener,
+    GaussVoiceController.Listener {
     private data class LocaleEntry(val id: String, val name: String, val rtl: Boolean, val mode: String)
     private data class LayoutEntry(val id: String, val name: String, val category: String)
     private data class ClipItem(val text: String, var pinned: Boolean = false)
@@ -36,9 +39,17 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     private enum class ToolsTab { EMOJI, SNIPPETS, CLIPBOARD }
 
     private lateinit var prefs: GaussPrefs
+    private lateinit var voiceController: GaussVoiceController
     private var clipboardManager: ClipboardManager? = null
     private val clipHistory = mutableListOf<ClipItem>()
     private var lastCalibrationResetAt: Long = 0L
+
+    private var voiceStage: GaussVoiceController.Stage = GaussVoiceController.Stage.IDLE
+    private var voiceRmsLevel: Int = 0
+    private var voiceRegisterOverride: String? = null
+    private var voiceSnapshotRegister: String? = null
+    private var lastVoiceStyledText: String? = null
+    private var lastVoiceRawText: String? = null
 
     private var engineHandle: Long = 0L
     private var locales: List<LocaleEntry> = emptyList()
@@ -99,6 +110,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     override fun onCreate() {
         super.onCreate()
         prefs = GaussPrefs(this)
+        voiceController = GaussVoiceController(this, this)
         lastCalibrationResetAt = prefs.calibrationResetAt
         engineHandle = GaussNative.create()
         if (engineHandle != 0L) {
@@ -112,6 +124,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     }
 
     override fun onDestroy() {
+        if (::voiceController.isInitialized) voiceController.cancel()
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
         if (engineHandle != 0L) {
             GaussNative.destroy(engineHandle)
@@ -222,6 +235,14 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         symbolLayer = if (category == "number") GaussKeyboardView.SymbolLayer.NUM_SYM else GaussKeyboardView.SymbolLayer.ALPHA
         activeSuggestions = emptyList()
         statusOverride = ""
+        clearVoiceRevertState()
+        if (isSensitiveField || !prefs.voiceEnabled) {
+            if (::voiceController.isInitialized) voiceController.cancel()
+            voiceStage = GaussVoiceController.Stage.IDLE
+            voiceRmsLevel = 0
+            voiceRegisterOverride = null
+            voiceSnapshotRegister = null
+        }
         if (isSensitiveField && drawerMode == DrawerMode.TOOLS && toolsTab == ToolsTab.CLIPBOARD) {
             drawerMode = DrawerMode.NONE
         }
@@ -230,6 +251,12 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        if (::voiceController.isInitialized) voiceController.cancel()
+        voiceStage = GaussVoiceController.Stage.IDLE
+        voiceRmsLevel = 0
+        voiceRegisterOverride = null
+        voiceSnapshotRegister = null
+        clearVoiceRevertState()
         if (engineHandle != 0L) GaussNative.reset(engineHandle)
         shiftState = GaussKeyboardView.ShiftState.OFF
         symbolLayer = GaussKeyboardView.SymbolLayer.ALPHA
@@ -261,6 +288,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     }
 
     override fun onLiteralText(text: String) {
+        clearVoiceRevertState()
         if (engineHandle != 0L) applyEvent(GaussNative.commit(engineHandle))
         currentInputConnection?.commitText(text, 1)
     }
@@ -501,7 +529,62 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        if (statusOverride.isNotEmpty()) {
+        val pillBg = Color.parseColor(if (dark) "#2C2C2E" else "#ADB3BC")
+        val accentBg = Color.parseColor(if (dark) "#0A84FF" else "#007AFF")
+        val stopBg = Color.parseColor(if (dark) "#B91C1C" else "#DC2626")
+
+        if (voiceStage != GaussVoiceController.Stage.IDLE) {
+            val meter = RMS_BARS[voiceRmsLevel.coerceIn(0, RMS_BARS.lastIndex)]
+            val stageLabel = if (voiceStage == GaussVoiceController.Stage.RECORDING) {
+                "🎙 녹음 중 $meter"
+            } else {
+                "🎙 인식 중…"
+            }
+            centerStrip.addView(
+                TextView(this).apply {
+                    text = stageLabel
+                    setTextColor(accentBg)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), 0, dp(6), 0)
+                },
+            )
+            val regId = voiceSnapshotRegister ?: activeVoiceRegister()
+            centerStrip.addView(
+                makeDrawerItem("말투: ${registerLabel(regId)}", pillBg, ink, 11.5f) {
+                    cycleVoiceRegister()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
+                },
+            )
+            centerStrip.addView(
+                makeDrawerItem("중지", stopBg, Color.WHITE, 11.5f) {
+                    stopVoiceDictation()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                    setMargins(dp(2), 0, dp(4), 0)
+                },
+            )
+        } else if (lastVoiceRawText != null && !isSensitiveField) {
+            centerStrip.addView(
+                TextView(this).apply {
+                    text = statusOverride.ifEmpty { "음성 정리 완료" }
+                    setTextColor(muted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), 0, dp(6), 0)
+                },
+            )
+            centerStrip.addView(
+                makeDrawerItem("원문복원", accentBg, Color.WHITE, 11.5f) {
+                    revertLastVoiceToRaw()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
+                },
+            )
+        } else if (statusOverride.isNotEmpty()) {
             centerStrip.addView(
                 TextView(this).apply {
                     text = statusOverride
@@ -554,6 +637,15 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         val iconBg = Color.parseColor(if (dark) "#2C2C2E" else "#ADB3BC")
         val activeBg = Color.parseColor(if (dark) "#0A84FF" else "#007AFF")
 
+        // Master voice gate (REQ-VOICE-4, REQ-AI-3): hidden when voice off or sensitive field
+        if (prefs.voiceEnabled && !isSensitiveField) {
+            val micActive = voiceStage != GaussVoiceController.Stage.IDLE
+            bar.addView(
+                makeIconChip("🎙", if (micActive) activeBg else iconBg, if (micActive) Color.WHITE else ink) {
+                    toggleVoiceDictation()
+                },
+            )
+        }
         bar.addView(
             makeIconChip("☺", if (drawerMode == DrawerMode.TOOLS) activeBg else iconBg, if (drawerMode == DrawerMode.TOOLS) Color.WHITE else ink) {
                 drawerMode = if (drawerMode == DrawerMode.TOOLS) DrawerMode.NONE else DrawerMode.TOOLS
@@ -863,13 +955,154 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
         if (deleteCount > 0) ic.deleteSurroundingText(deleteCount, 0)
         if (backspace) ic.deleteSurroundingText(1, 0)
-        if (commit.isNotEmpty()) ic.commitText(commit, 1)
+        if (commit.isNotEmpty()) {
+            clearVoiceRevertState()
+            ic.commitText(commit, 1)
+        }
         if (preedit.isNotEmpty()) {
             ic.setComposingText(preedit, 1)
         } else if (commit.isNotEmpty() || backspace || deleteCount > 0) {
             ic.finishComposingText()
         }
         rebuildAccessoryBar()
+    }
+
+    // --- Voice Dictation & Gauss Register UX ---
+
+    private fun activeVoiceRegister(): String = voiceRegisterOverride ?: prefs.voiceRegister
+
+    private fun clearVoiceRevertState() {
+        lastVoiceStyledText = null
+        lastVoiceRawText = null
+    }
+
+    private fun toggleVoiceDictation() {
+        if (!prefs.voiceEnabled || isSensitiveField) return
+        if (voiceController.isActive()) {
+            stopVoiceDictation()
+        } else {
+            clearVoiceRevertState()
+            voiceRegisterOverride = null
+            voiceSnapshotRegister = null
+            statusOverride = ""
+            voiceController.start(bcp47Tag(currentLocale))
+        }
+    }
+
+    private fun stopVoiceDictation() {
+        if (voiceSnapshotRegister == null) {
+            voiceSnapshotRegister = activeVoiceRegister()
+        }
+        voiceController.stop()
+    }
+
+    private fun cycleVoiceRegister() {
+        if (voiceStage == GaussVoiceController.Stage.RECOGNIZING) return
+        val cur = activeVoiceRegister()
+        val idx = VOICE_REGISTER_ORDER.indexOf(cur).let { if (it < 0) 0 else it }
+        val next = VOICE_REGISTER_ORDER[(idx + 1) % VOICE_REGISTER_ORDER.size]
+        voiceRegisterOverride = next
+        statusOverride = "말투: ${registerLabel(next)}"
+        rebuildAccessoryBar()
+    }
+
+    private fun revertLastVoiceToRaw() {
+        if (isSensitiveField) {
+            clearVoiceRevertState()
+            rebuildAccessoryBar()
+            return
+        }
+        val raw = lastVoiceRawText ?: return
+        val styled = lastVoiceStyledText
+        val ic = currentInputConnection ?: return
+        if (!styled.isNullOrEmpty()) {
+            val before = ic.getTextBeforeCursor(styled.length, 0)?.toString()
+            if (before == styled) {
+                ic.deleteSurroundingText(styled.length, 0)
+            }
+        }
+        ic.commitText(raw, 1)
+        clearVoiceRevertState()
+        statusOverride = "원문으로 복원됨"
+        rebuildAccessoryBar()
+    }
+
+    override fun onStageChanged(stage: GaussVoiceController.Stage, statusText: String) {
+        voiceStage = stage
+        if (stage == GaussVoiceController.Stage.IDLE) {
+            voiceRmsLevel = 0
+        }
+        if (statusText.isNotEmpty()) statusOverride = statusText
+        rebuildAccessoryBar()
+    }
+
+    override fun onRmsLevel(level: Int) {
+        if (voiceStage != GaussVoiceController.Stage.RECORDING) return
+        if (voiceRmsLevel != level) {
+            voiceRmsLevel = level
+            rebuildAccessoryBar()
+        }
+    }
+
+    override fun onTranscriptReady(rawText: String) {
+        val reg = voiceSnapshotRegister ?: activeVoiceRegister()
+        voiceSnapshotRegister = null
+        voiceRegisterOverride = null
+        if (isSensitiveField || !prefs.voiceEnabled || engineHandle == 0L) {
+            clearVoiceRevertState()
+            rebuildAccessoryBar()
+            return
+        }
+        val resJson = GaussNative.voiceCleanup(
+            engineHandle,
+            rawText,
+            reg,
+            "inline",
+            prefs.voiceFillerCleanup,
+        )
+        val obj = resJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (obj != null && !obj.optBoolean("allowed", false)) {
+            statusOverride = obj.optString("feedback", "민감한 입력란에서는 음성 정리가 차단됩니다")
+            clearVoiceRevertState()
+            rebuildAccessoryBar()
+            return
+        }
+        val cleaned = obj?.optString("text", "")?.ifEmpty { rawText } ?: rawText
+        val feedback = obj?.optString("feedback", "")?.ifEmpty { "음성 입력 완료" } ?: "음성 입력 완료"
+        if (engineHandle != 0L) applyEvent(GaussNative.commit(engineHandle))
+        currentInputConnection?.commitText(cleaned, 1)
+        if (cleaned != rawText) {
+            lastVoiceStyledText = cleaned
+            lastVoiceRawText = rawText
+        } else {
+            clearVoiceRevertState()
+        }
+        statusOverride = feedback
+        rebuildAccessoryBar()
+    }
+
+    override fun onVoiceError(message: String) {
+        voiceSnapshotRegister = null
+        voiceRegisterOverride = null
+        statusOverride = message
+        rebuildAccessoryBar()
+    }
+
+    private fun registerLabel(id: String): String = when (id) {
+        "polite" -> "해요"
+        "formal" -> "합쇼"
+        "brief" -> "보고"
+        "casual" -> "반말"
+        else -> "원문"
+    }
+
+    private fun bcp47Tag(localeId: String): String = when (localeId) {
+        "ko" -> "ko-KR"
+        "ja" -> "ja-JP"
+        "pinyin", "zh" -> "zh-CN"
+        "chewing" -> "zh-TW"
+        "en" -> "en-US"
+        else -> localeId
     }
 
     private fun makeIconChip(label: String, bg: Int, fg: Int, onClick: () -> Unit): Button =
@@ -908,6 +1141,8 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 
     companion object {
+        private val VOICE_REGISTER_ORDER = listOf("raw", "polite", "formal", "brief", "casual")
+        private val RMS_BARS = listOf("▁", "▁▂", "▁▃▅", "▁▃▅▇", "▂▄▆█")
         private val CODING_PACKAGES = listOf("termux", "spck", "acode", "vim", "vscode", "github", "gitlab")
         private val MAIL_PACKAGES = listOf("gmail", "mail", "outlook", "k9", "thunderbird")
         private val CHAT_PACKAGES = listOf("kakao", "telegram", "whatsapp", "slack", "discord", "signal", "messenger")
@@ -944,4 +1179,11 @@ object GaussNative {
     external fun listLocales(): String?
     external fun listLayouts(): String?
     external fun keyRows(handle: Long, shifted: Boolean): String?
+    external fun voiceCleanup(
+        handle: Long,
+        text: String,
+        register: String,
+        format: String,
+        fillerCleanup: Boolean,
+    ): String?
 }

@@ -9,7 +9,8 @@ use crate::{
     gauss_mobile_openmoa_drag, gauss_mobile_pick_candidate, gauss_mobile_reset,
     gauss_mobile_reset_calibration, gauss_mobile_set_category, gauss_mobile_set_data_dir,
     gauss_mobile_set_layout, gauss_mobile_set_locale, gauss_mobile_set_sensitive,
-    gauss_mobile_string_free, gauss_mobile_swipe, gauss_mobile_tap, GaussMobileEngine,
+    gauss_mobile_string_free, gauss_mobile_swipe, gauss_mobile_tap, gauss_mobile_voice_cleanup,
+    GaussMobileEngine,
 };
 use std::{
     ffi::{c_char, c_void, CStr, CString},
@@ -427,4 +428,36 @@ pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_resetCalibratio
     let _ = catch_unwind(AssertUnwindSafe(|| {
         gauss_mobile_reset_calibration(handle_to_ptr(handle));
     }));
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null) and `handle` a valid engine handle.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_voiceCleanup(
+    env: *mut JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    text: JString,
+    register: JString,
+    format: JString,
+    filler_cleanup: JBoolean,
+) -> JString {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(c_text) = jstring_to_cstring(env, text) else {
+            return ptr::null_mut();
+        };
+        let c_reg =
+            jstring_to_cstring(env, register).unwrap_or_else(|| CString::new("raw").unwrap());
+        let c_fmt =
+            jstring_to_cstring(env, format).unwrap_or_else(|| CString::new("inline").unwrap());
+        let raw = gauss_mobile_voice_cleanup(
+            handle_to_ptr(handle),
+            c_text.as_ptr(),
+            c_reg.as_ptr(),
+            c_fmt.as_ptr(),
+            filler_cleanup != JNI_FALSE,
+        );
+        cstring_to_jstring(env, raw)
+    }))
+    .unwrap_or(ptr::null_mut())
 }

@@ -72,6 +72,19 @@ bool gauss_mobile_set_data_dir(GaussMobileEngine *ptr, const char *dir_utf8);
 /** Reset adaptive per-key touch calibration state. */
 void gauss_mobile_reset_calibration(GaussMobileEngine *ptr);
 
+/**
+ * Deterministic offline voice cleanup + optional LLM prompt compiler.
+ * Returns JSON: {"allowed":bool,"text":"...","prompt":"...","feedback":"..."}.
+ * Free with gauss_mobile_string_free.
+ */
+char *gauss_mobile_voice_cleanup(
+    GaussMobileEngine *ptr,
+    const char *text_utf8,
+    const char *register_utf8,
+    const char *format_utf8,
+    bool filler_cleanup
+);
+
 /** Free a string returned by gauss_mobile_* functions. Safe to call with NULL. */
 void gauss_mobile_string_free(char *str_ptr);
 
