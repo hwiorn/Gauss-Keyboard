@@ -1,6 +1,14 @@
 {
   "schema_version": 1,
   "entries": {
+    "docs/requirements/2026-12-27-gauss.allium": {
+      "bytes": 15716,
+      "kind": "contract",
+      "sha256": "5b3546a0f320f928f53f5b4e789b239c869ae2ce07d2642de544c41b21db2352",
+      "updated_at": "2026-12-27T01:43:44Z",
+      "writer_action": "contract",
+      "approval": null
+    },
     "docs/requirements/gauss.ledger.json": {
       "bytes": 220801,
       "kind": "ledger",
