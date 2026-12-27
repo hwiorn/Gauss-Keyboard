@@ -1,0 +1,79 @@
+name: Linux release binaries
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[1-9]*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require stable v1+ tags matching Cargo.toml
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+            [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          fi
+      - name: Test and build natively
+        shell: bash
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          cargo test --workspace --locked --release
+          cargo build --release --locked --bin gauss-keyboard
+      - name: Package and verify
+        shell: bash
+        run: |
+          archive="gauss-keyboard-linux-$ARCH.tar.gz"
+          tar -czf "$archive" -C target/release gauss-keyboard
+          sha256sum "$archive" > "$archive.sha256"
+          sha256sum -c "$archive.sha256"
+          unpack=$(mktemp -d)
+          tar -xzf "$archive" -C "$unpack"
+          "$unpack/gauss-keyboard" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: gauss-keyboard-linux-*.tar.gz*
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-*
+          merge-multiple: true
+      - name: Verify both archives and create a draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for arch in x86_64 aarch64; do
+            archive="gauss-keyboard-linux-$arch.tar.gz"
+            sha256sum "$archive" | cmp - "$archive.sha256"
+          done
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --generate-notes gauss-keyboard-linux-*.tar.gz*
