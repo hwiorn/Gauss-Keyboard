@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.inputmethod.InputMethodManager
@@ -210,6 +211,67 @@ class MainActivity : Activity() {
         }
         voiceCard.addView(regRow)
         voiceCard.addView(regStatus)
+
+        // Local / BYOK ASR & Optional LLM Endpoints (never exported)
+        voiceCard.addView(sectionTitle("Local / BYOK Voice Endpoints (Optional)", inkColor))
+        val asrUrlInput = EditText(this).apply {
+            hint = "Local / BYOK ASR URL (e.g. http://192.168.240.1:8080/v1/audio/transcriptions)"
+            setText(prefs.asrEndpointUrl)
+            setTextColor(inkColor)
+            setHintTextColor(mutedColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+        }
+        val llmUrlInput = EditText(this).apply {
+            hint = "Local / BYOK LLM URL (optional, /v1/chat/completions)"
+            setText(prefs.llmEndpointUrl)
+            setTextColor(inkColor)
+            setHintTextColor(mutedColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+        }
+        val apiKeyInput = EditText(this).apply {
+            hint = "API Key (optional, stored locally & never exported)"
+            setText(prefs.voiceApiKey)
+            setTextColor(inkColor)
+            setHintTextColor(mutedColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+        }
+        val endpointStatus = TextView(this).apply {
+            setTextColor(mutedColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(4), 0, 0)
+        }
+        voiceCard.addView(asrUrlInput)
+        voiceCard.addView(llmUrlInput)
+        voiceCard.addView(apiKeyInput)
+        voiceCard.addView(
+            makePillButton("Save Voice Endpoint Settings", accentColor, Color.WHITE) {
+                val asr = asrUrlInput.text.toString().trim()
+                val llm = llmUrlInput.text.toString().trim()
+                if (asr.isNotEmpty() && !GaussPrefs.isSafeVoiceEndpoint(asr)) {
+                    endpointStatus.text = "Rejected ASR URL: use https:// or local loopback/host IP only."
+                    return@makePillButton
+                }
+                if (llm.isNotEmpty() && !GaussPrefs.isSafeVoiceEndpoint(llm)) {
+                    endpointStatus.text = "Rejected LLM URL: use https:// or local loopback/host IP only."
+                    return@makePillButton
+                }
+                prefs.asrEndpointUrl = asr
+                prefs.llmEndpointUrl = llm
+                prefs.voiceApiKey = apiKeyInput.text.toString().trim()
+                endpointStatus.text = "Saved locally (never included in JSON backup export)."
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
+                    topMargin = dp(6)
+                }
+            },
+        )
+        voiceCard.addView(endpointStatus)
         root.addView(voiceCard)
 
         // Secret-Free Backup Export / Import Card

@@ -11,6 +11,8 @@ import org.json.JSONObject
 class GaussPrefs(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val secretPrefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(SECRET_PREFS_NAME, Context.MODE_PRIVATE)
 
     var hapticsEnabled: Boolean
         get() = prefs.getBoolean(KEY_HAPTICS, true)
@@ -61,6 +63,39 @@ class GaussPrefs(context: Context) {
     var voiceFillerCleanup: Boolean
         get() = prefs.getBoolean(KEY_VOICE_FILLER, true)
         set(v) = prefs.edit().putBoolean(KEY_VOICE_FILLER, v).apply()
+
+    /** Optional Local / BYOK OpenAI-compatible ASR endpoint (`/v1/audio/transcriptions`). Never exported. */
+    var asrEndpointUrl: String
+        get() = prefs.getString(KEY_ASR_URL, "")?.trim().orEmpty()
+        set(v) {
+            val trimmed = v.trim()
+            if (trimmed.isEmpty() || isSafeVoiceEndpoint(trimmed)) {
+                prefs.edit().putString(KEY_ASR_URL, trimmed).apply()
+            }
+        }
+
+    var asrModel: String
+        get() = prefs.getString(KEY_ASR_MODEL, DEFAULT_ASR_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_ASR_MODEL }
+        set(v) = prefs.edit().putString(KEY_ASR_MODEL, v.trim().ifEmpty { DEFAULT_ASR_MODEL }).apply()
+
+    /** Optional Local / BYOK OpenAI-compatible LLM endpoint (`/v1/chat/completions`). Never exported. */
+    var llmEndpointUrl: String
+        get() = prefs.getString(KEY_LLM_URL, "")?.trim().orEmpty()
+        set(v) {
+            val trimmed = v.trim()
+            if (trimmed.isEmpty() || isSafeVoiceEndpoint(trimmed)) {
+                prefs.edit().putString(KEY_LLM_URL, trimmed).apply()
+            }
+        }
+
+    var llmModel: String
+        get() = prefs.getString(KEY_LLM_MODEL, DEFAULT_LLM_MODEL)?.trim().orEmpty().ifEmpty { DEFAULT_LLM_MODEL }
+        set(v) = prefs.edit().putString(KEY_LLM_MODEL, v.trim().ifEmpty { DEFAULT_LLM_MODEL }).apply()
+
+    /** Optional BYOK API key stored in separate app-private prefs (`gauss_voice_api_key`). NEVER exported. */
+    var voiceApiKey: String
+        get() = secretPrefs.getString(KEY_VOICE_API_KEY, "")?.trim().orEmpty()
+        set(v) = secretPrefs.edit().putString(KEY_VOICE_API_KEY, v.trim()).apply()
 
     var snippets: List<String>
         get() {
@@ -116,7 +151,17 @@ class GaussPrefs(context: Context) {
      */
     fun importJson(raw: String): Boolean {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return false
-        val forbidden = setOf("api_key", "apikey", "token", "secret", "password", "credential")
+        val forbidden = setOf(
+            "api_key",
+            "apikey",
+            "voice_api_key",
+            "token",
+            "secret",
+            "password",
+            "credential",
+            "asr_endpoint_url",
+            "llm_endpoint_url",
+        )
         val keys = obj.keys()
         while (keys.hasNext()) {
             val k = keys.next()
@@ -162,6 +207,7 @@ class GaussPrefs(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "gauss_prefs"
+        private const val SECRET_PREFS_NAME = "gauss_voice_api_key"
         private const val KEY_HAPTICS = "haptics_enabled"
         private const val KEY_FLICK_SUB = "flick_sub_labels"
         private const val KEY_SWIPE = "swipe_enabled"
@@ -173,9 +219,37 @@ class GaussPrefs(context: Context) {
         private const val KEY_VOICE_ENABLED = "voice_enabled"
         private const val KEY_VOICE_REGISTER = "voice_register"
         private const val KEY_VOICE_FILLER = "voice_filler_cleanup"
+        private const val KEY_ASR_URL = "asr_endpoint_url"
+        private const val KEY_ASR_MODEL = "asr_model"
+        private const val KEY_LLM_URL = "llm_endpoint_url"
+        private const val KEY_LLM_MODEL = "llm_model"
+        private const val KEY_VOICE_API_KEY = "api_key"
+
+        const val DEFAULT_ASR_MODEL = "cohere-transcribe-2.0-nano"
+        const val DEFAULT_LLM_MODEL = "local"
 
         private val VALID_SCALES = setOf("compact", "standard", "tall")
         private val VALID_REGISTERS = setOf("raw", "casual", "polite", "formal", "brief")
+        private val LOCAL_CLEARTEXT_HOSTS = setOf("127.0.0.1", "localhost", "10.0.2.2", "192.168.240.1")
+
+        /**
+         * Allows ONLY `https://` URLs OR cleartext `http://` strictly to loopback/local host bridges.
+         * Rejects arbitrary cleartext internet hosts and non-HTTP schemes.
+         */
+        fun isSafeVoiceEndpoint(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return false
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            val host = uri.host?.lowercase() ?: return false
+            if (host.isEmpty()) return false
+            return when (scheme) {
+                "https" -> true
+                "http" -> host in LOCAL_CLEARTEXT_HOSTS
+                else -> false
+            }
+        }
+
         val DEFAULT_SNIPPETS = listOf(
             "안녕하세요, ",
             "감사합니다.",

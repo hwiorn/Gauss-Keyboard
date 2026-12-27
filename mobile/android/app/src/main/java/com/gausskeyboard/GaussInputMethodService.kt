@@ -985,7 +985,14 @@ class GaussInputMethodService :
             voiceRegisterOverride = null
             voiceSnapshotRegister = null
             statusOverride = ""
-            voiceController.start(bcp47Tag(currentLocale))
+            voiceController.start(
+                GaussVoiceController.VoiceSessionConfig(
+                    localeTag = bcp47Tag(currentLocale),
+                    asrUrl = prefs.asrEndpointUrl,
+                    asrModel = prefs.asrModel,
+                    apiKey = prefs.voiceApiKey,
+                ),
+            )
         }
     }
 
@@ -1068,11 +1075,44 @@ class GaussInputMethodService :
             return
         }
         val cleaned = obj?.optString("text", "")?.ifEmpty { rawText } ?: rawText
+        val prompt = obj?.optString("prompt", "").orEmpty()
         val feedback = obj?.optString("feedback", "")?.ifEmpty { "음성 입력 완료" } ?: "음성 입력 완료"
+
+        val llmUrl = prefs.llmEndpointUrl
+        if (llmUrl.isNotBlank() && GaussPrefs.isSafeVoiceEndpoint(llmUrl) && reg != "raw" && prompt.isNotBlank()) {
+            statusOverride = "말투 정리 중…"
+            rebuildAccessoryBar()
+            voiceController.rewriteWithLlm(
+                llmUrl = llmUrl,
+                llmModel = prefs.llmModel,
+                apiKey = prefs.voiceApiKey,
+                systemPrompt = prompt,
+                userText = cleaned,
+            ) { rewritten ->
+                if (isSensitiveField || !prefs.voiceEnabled) {
+                    clearVoiceRevertState()
+                    rebuildAccessoryBar()
+                    return@rewriteWithLlm
+                }
+                val finalText = rewritten?.ifBlank { null } ?: cleaned
+                val finalFeedback = if (rewritten != null) {
+                    "${registerLabel(reg)} 말투 적용됨"
+                } else {
+                    "오프라인 정리 적용됨"
+                }
+                commitVoiceTranscript(finalText, rawText, finalFeedback)
+            }
+            return
+        }
+
+        commitVoiceTranscript(cleaned, rawText, feedback)
+    }
+
+    private fun commitVoiceTranscript(finalText: String, rawText: String, feedback: String) {
         if (engineHandle != 0L) applyEvent(GaussNative.commit(engineHandle))
-        currentInputConnection?.commitText(cleaned, 1)
-        if (cleaned != rawText) {
-            lastVoiceStyledText = cleaned
+        currentInputConnection?.commitText(finalText, 1)
+        if (finalText != rawText) {
+            lastVoiceStyledText = finalText
             lastVoiceRawText = rawText
         } else {
             clearVoiceRevertState()
