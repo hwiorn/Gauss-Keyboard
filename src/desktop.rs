@@ -517,36 +517,177 @@ fn cap_label(raw: &str, korean: bool, shift: bool) -> String {
     }
 }
 
-fn keycap(id: usize, title: String, selected: bool, dark: bool, accent: u32) -> Stateful<Div> {
-    div()
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyRole {
+    Char,
+    Modifier,
+    Enter,
+    Suggestion,
+}
+
+fn unified_accent(accent: u32, dark: bool) -> u32 {
+    // Map legacy default indigo to unified Gauss Apple-blue while preserving custom user accents.
+    if accent == 0x4534b3 || accent == 0x5c47d6 {
+        if dark {
+            0x0a84ff
+        } else {
+            0x007aff
+        }
+    } else {
+        accent
+    }
+}
+
+fn flick_sub_label(raw: &str) -> Option<&'static str> {
+    match raw {
+        "q" => Some("1"),
+        "w" => Some("2"),
+        "e" => Some("3"),
+        "r" => Some("4"),
+        "t" => Some("5"),
+        "y" => Some("6"),
+        "u" => Some("7"),
+        "i" => Some("8"),
+        "o" => Some("9"),
+        "p" => Some("0"),
+        "a" => Some("@"),
+        "s" => Some("#"),
+        "d" => Some("$"),
+        "f" => Some("%"),
+        "g" => Some("&"),
+        "h" => Some("-"),
+        "j" => Some("+"),
+        "k" => Some("("),
+        "l" => Some(")"),
+        "z" => Some("!"),
+        "x" => Some("?"),
+        "c" => Some(":"),
+        "v" => Some(";"),
+        "b" => Some("'"),
+        "n" => Some("\""),
+        "m" => Some("/"),
+        _ => None,
+    }
+}
+
+fn key_role(raw: &str, suggestion: bool) -> KeyRole {
+    if suggestion {
+        return KeyRole::Suggestion;
+    }
+    match raw {
+        "Enter" | "Return" => KeyRole::Enter,
+        "Shift" | "Backspace" | "Lang" | "Mode" | "123" | "ABC" | "Ctrl" | "Alt" | "Super"
+        | "Tab" | "Esc" | "Escape" | "Space" | "Left" | "Right" | "Up" | "Down" | "Home"
+        | "End" | "PgUp" | "PgDn" | "Del" | "Ins" | "Fn" => KeyRole::Modifier,
+        s if s.starts_with('F') && s.len() <= 3 && s[1..].bytes().all(|b| b.is_ascii_digit()) => {
+            KeyRole::Modifier
+        }
+        _ => KeyRole::Char,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct KeyStyle {
+    role: KeyRole,
+    selected: bool,
+    dark: bool,
+    accent: u32,
+    compact: bool,
+}
+
+fn surface_keycap(
+    id: usize,
+    title: String,
+    sub: Option<&'static str>,
+    style: KeyStyle,
+) -> Stateful<Div> {
+    let KeyStyle {
+        role,
+        selected,
+        dark,
+        accent,
+        compact,
+    } = style;
+    let accent = unified_accent(accent, dark);
+    let shadow = if dark { 0x101012 } else { 0x8e939b };
+    let (bg, border, text_col, hover_bg) = if selected || role == KeyRole::Enter {
+        (accent, 0x0051a8, 0xffffff, accent)
+    } else {
+        match role {
+            KeyRole::Char => {
+                if dark {
+                    (0x464649, shadow, 0xf9fafb, 0x5a5a5e)
+                } else {
+                    (0xffffff, shadow, 0x111827, 0xe5e7eb)
+                }
+            }
+            KeyRole::Modifier => {
+                if dark {
+                    (0x2c2c2e, shadow, 0xf9fafb, 0x3a3a3d)
+                } else {
+                    (0xadb3bc, shadow, 0x111827, 0x9ca3af)
+                }
+            }
+            KeyRole::Suggestion => {
+                if dark {
+                    (0x2c2c2e, 0x3a3a3d, 0xf9fafb, 0x3a3a3d)
+                } else {
+                    (0xe5e7eb, 0xcbd5e1, 0x111827, 0xd1d5db)
+                }
+            }
+            KeyRole::Enter => unreachable!(),
+        }
+    };
+    let mut cap = div()
         .id(id)
+        .relative()
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .rounded_md()
-        .bg(rgb(if selected {
-            accent
-        } else if dark {
-            0x1a2a52
-        } else {
-            0xffffff
-        }))
-        .text_color(rgb(if selected || dark { 0xffffff } else { 0x1a1a1a }))
-        .border_1()
-        .border_color(rgb(if selected {
-            accent
-        } else if dark {
-            0x1a2a52
-        } else {
-            0xe5e3df
-        }))
-        .hover(|d| {
-            d.bg(rgb(if dark { 0x4534b3 } else { 0xe6e0f5 }))
-                .text_color(if dark { rgb(0xffffff) } else { rgb(0x1a1a1a) })
+        .rounded(px(6.))
+        .bg(rgb(bg))
+        .text_color(rgb(text_col))
+        .border_b_2()
+        .border_color(rgb(border))
+        .hover(move |d| {
+            d.bg(rgb(hover_bg))
+                .text_color(rgb(if selected || role == KeyRole::Enter || dark {
+                    0xf9fafb
+                } else {
+                    0x111827
+                }))
         })
-        .active(|d| d.bg(rgb(0x4534b3)).text_color(white()))
-        .child(title)
+        .active(move |d| d.bg(rgb(accent)).text_color(white()))
+        .child(title);
+    if let Some(sub_lbl) = sub {
+        let sub_color = if dark { 0xa1a1aa } else { 0x6b7280 };
+        cap = cap.child(
+            div()
+                .absolute()
+                .top(px(2.))
+                .right(px(4.))
+                .text_size(px(if compact { 8.5 } else { 10. }))
+                .text_color(rgb(sub_color))
+                .child(sub_lbl),
+        );
+    }
+    cap
+}
+
+fn keycap(id: usize, title: String, selected: bool, dark: bool, accent: u32) -> Stateful<Div> {
+    surface_keycap(
+        id,
+        title,
+        None,
+        KeyStyle {
+            role: KeyRole::Modifier,
+            selected,
+            dark,
+            accent,
+            compact: false,
+        },
+    )
 }
 
 impl Render for Desktop {
@@ -576,6 +717,28 @@ impl Render for Desktop {
                 window.resize(wanted);
             }
         }
+        let tray_bg = if self.config.theme.contrast {
+            if dark {
+                0x000000
+            } else {
+                0xf3f4f6
+            }
+        } else if dark {
+            0x1c1c1e
+        } else {
+            0xd1d5db
+        };
+        let root_ink = if self.config.theme.contrast {
+            if dark {
+                0xffffff
+            } else {
+                0x000000
+            }
+        } else if dark {
+            0xf9fafb
+        } else {
+            0x111827
+        };
         let mut root = div()
             .font_family(self.config.theme.font.clone())
             .opacity(if self.config.theme.contrast {
@@ -588,8 +751,8 @@ impl Render for Desktop {
             .flex_col()
             .p(px(8.))
             .gap(px(8.))
-            .bg(rgb(if dark { 0x0a1530 } else { 0xf0eeec }))
-            .text_color(rgb(if dark { 0xffffff } else { 0x1a1a1a }));
+            .bg(rgb(tray_bg))
+            .text_color(rgb(root_ink));
         let compact = f32::from(size.width) < 560.;
         let padding = px(if compact { 4. } else { 12. });
         let lang = self.session.language().to_uppercase();
@@ -946,17 +1109,34 @@ impl Render for Desktop {
             } else {
                 f32::from(self.config.theme.font_size)
             };
-            let cap = keycap(i, label, self.keyboard.active(&key.label), dark, accent)
-                .absolute()
-                .text_size(px(font))
-                .whitespace_nowrap()
-                .debug_selector(|| format!("gauss-{}", key.label))
-                .overflow_hidden()
-                .rounded(px(f32::from(self.config.theme.radius)))
-                .left(px(key.x + 2.))
-                .top(px(key.y + 2.))
-                .w(px((key.width - 4.).max(1.)))
-                .h(px((key.height - 4.).max(1.)));
+            let role = key_role(&key.label, key.suggestion);
+            let sub = if role == KeyRole::Char && key.width >= 26. && key.height >= 26. {
+                flick_sub_label(&key.label)
+            } else {
+                None
+            };
+            let cap = surface_keycap(
+                i,
+                label,
+                sub,
+                KeyStyle {
+                    role,
+                    selected: self.keyboard.active(&key.label),
+                    dark,
+                    accent,
+                    compact,
+                },
+            )
+            .absolute()
+            .text_size(px(font))
+            .whitespace_nowrap()
+            .debug_selector(|| format!("gauss-{}", key.label))
+            .overflow_hidden()
+            .rounded(px(f32::from(self.config.theme.radius).max(6.)))
+            .left(px(key.x + 2.))
+            .top(px(key.y + 2.))
+            .w(px((key.width - 4.).max(1.)))
+            .h(px((key.height - 4.).max(1.)));
             surface = surface.child(cap);
         }
         if self.config.theme.feedback {
