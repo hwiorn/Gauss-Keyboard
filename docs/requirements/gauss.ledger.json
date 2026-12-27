@@ -6367,5 +6367,8 @@
         "both:focus-session"
       ]
     }
+  ],
+  "contracts": [
+    "docs/requirements/2026-12-27-gauss.allium"
   ]
 }
