@@ -344,6 +344,16 @@ impl Session {
     pub fn is_korean(&self) -> bool {
         self.locale == "ko"
     }
+    pub fn set_layout(&mut self, name: &str) -> Result<(), String> {
+        let layout = Layout::from_id(name).ok_or_else(|| "Unsupported layout".to_owned())?;
+        if self.layout != layout {
+            self.layout = layout;
+            self.composer = LayoutComposer::new(layout);
+            self.typing = dispatch::Typing::default();
+            self.stamp.revision += 1;
+        }
+        Ok(())
+    }
     pub fn replace_settings(&mut self, settings: Settings) {
         if let Err(e) = self.try_replace_settings(settings) {
             eprintln!("Rejected settings: {e}");

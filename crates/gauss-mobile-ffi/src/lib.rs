@@ -82,6 +82,10 @@ impl GaussMobileEngine {
         true
     }
 
+    fn set_layout(&mut self, layout: &str) -> bool {
+        self.session.set_layout(layout).is_ok()
+    }
+
     fn set_sensitive(&mut self, sensitive: bool) {
         if self.sensitive != sensitive {
             self.sensitive = sensitive;
@@ -231,6 +235,22 @@ pub unsafe extern "C" fn gauss_mobile_set_locale(
         return false;
     };
     catch_unwind(AssertUnwindSafe(|| engine.set_locale(locale))).unwrap_or(false)
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`; `layout_utf8` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_set_layout(
+    ptr: *mut GaussMobileEngine,
+    layout_utf8: *const c_char,
+) -> bool {
+    let Some(engine) = ptr.as_mut() else {
+        return false;
+    };
+    let Some(layout) = str_arg(layout_utf8) else {
+        return false;
+    };
+    catch_unwind(AssertUnwindSafe(|| engine.set_layout(layout))).unwrap_or(false)
 }
 
 /// # Safety

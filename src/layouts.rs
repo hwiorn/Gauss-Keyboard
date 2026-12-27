@@ -2,15 +2,29 @@
 //! the preedit on commit. A vertical bar ends a phone multi-tap without a space.
 use crate::hangul::Composer;
 mod aosp;
+mod mobile_ko;
 mod pack;
 pub use aosp::{aosp_layout, aosp_locales, aosp_more_keys, AospLayout};
+pub use mobile_ko::{OpenMoaDir, OpenMoaGesture};
 pub use pack::{ChordState, LayoutPack, PackComposer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
     Dubeolsik,
+    DubeolsikMobile,
+    OpenMoa,
     Cheonjiin,
+    CheonjiinPlus,
+    CheonjiinBottom,
+    CheonjiinSide,
+    CheonjiinFlick,
     Naratgul,
+    NaratgulPlus,
+    NaratgulFlick,
+    Sky2,
+    Vega,
+    Danmoeum,
+    Motorola,
     Sebeolsik390,
     Sebeolsik391,
     Year2011,
@@ -34,8 +48,13 @@ impl Layout {
         let mut single = LayoutComposer::new(self);
         single.push(key);
         match (self, key) {
-            (Self::Naratgul, '*') => Some('획'),
-            (Self::Naratgul, '#') => Some('쌍'),
+            (Self::Naratgul | Self::NaratgulPlus | Self::NaratgulFlick | Self::Sky2, '*') => {
+                Some('획')
+            }
+            (Self::Naratgul | Self::NaratgulPlus | Self::NaratgulFlick | Self::Sky2, '#') => {
+                Some('쌍')
+            }
+            (Self::Motorola, '#') => Some('한'),
             _ => single.text().chars().next(),
         }
     }
@@ -54,17 +73,70 @@ impl Layout {
     }
     pub fn accepts(self, key: char) -> bool {
         match self {
-            Self::Dubeolsik => key.is_ascii_alphabetic(),
-            Self::Cheonjiin => key.is_ascii_digit(),
-            Self::Naratgul => key.is_ascii_digit() || matches!(key, '*' | '#'),
+            Self::Dubeolsik | Self::DubeolsikMobile | Self::Danmoeum => key.is_ascii_alphabetic(),
+            Self::Cheonjiin | Self::CheonjiinSide => key.is_ascii_digit(),
+            Self::CheonjiinBottom | Self::Naratgul | Self::Sky2 | Self::Vega | Self::Motorola => {
+                key.is_ascii_digit() || matches!(key, '*' | '#')
+            }
+            Self::CheonjiinPlus | Self::NaratgulPlus => {
+                key.is_ascii_alphanumeric() || matches!(key, '*' | '#')
+            }
+            Self::OpenMoa | Self::CheonjiinFlick | Self::NaratgulFlick => key.is_ascii_graphic(),
             _ => key.is_ascii_graphic(),
         }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Dubeolsik => "dubeolsik",
+            Self::DubeolsikMobile => "dubeolsik-mobile",
+            Self::OpenMoa => "openmoa",
+            Self::Cheonjiin => "cheonjiin",
+            Self::CheonjiinPlus => "cheonjiin-plus",
+            Self::CheonjiinBottom => "cheonjiin-bottom",
+            Self::CheonjiinSide => "cheonjiin-side",
+            Self::CheonjiinFlick => "cheonjiin-flick",
+            Self::Naratgul => "naratgul",
+            Self::NaratgulPlus => "naratgul-plus",
+            Self::NaratgulFlick => "naratgul-flick",
+            Self::Sky2 => "sky2",
+            Self::Vega => "vega",
+            Self::Danmoeum => "danmoeum",
+            Self::Motorola => "motorola",
+            Self::Sebeolsik390 => "3-90",
+            Self::Sebeolsik391 => "3-91",
+            Self::Year2011 => "3-2011",
+            Self::Year2012 => "3-2012",
+            Self::Sun1990 => "3-sun1990",
+            Self::FinalNoShift => "3-91_noshift",
+            Self::Anmatae => "3m-anmatae",
+            Self::P3 => "3-p3",
+            Self::ShinP2 => "sin3-p2",
+            Self::Qwerty => "qwerty",
+            Self::Dvorak => "dvorak",
+            Self::Colemak => "colemak",
+            Self::Workman => "workman",
+        }
+    }
+    pub fn from_id(name: &str) -> Option<Self> {
+        Self::parse(name)
     }
     pub fn parse(name: &str) -> Option<Self> {
         match name.to_ascii_lowercase().as_str() {
             "dubeolsik" | "2-ksx5002" => Some(Self::Dubeolsik),
+            "dubeolsik-mobile" => Some(Self::DubeolsikMobile),
+            "openmoa" => Some(Self::OpenMoa),
             "cheonjiin" => Some(Self::Cheonjiin),
+            "cheonjiin-plus" => Some(Self::CheonjiinPlus),
+            "cheonjiin-bottom" => Some(Self::CheonjiinBottom),
+            "cheonjiin-side" => Some(Self::CheonjiinSide),
+            "cheonjiin-flick" => Some(Self::CheonjiinFlick),
             "naratgul" => Some(Self::Naratgul),
+            "naratgul-plus" => Some(Self::NaratgulPlus),
+            "naratgul-flick" => Some(Self::NaratgulFlick),
+            "sky2" => Some(Self::Sky2),
+            "vega" => Some(Self::Vega),
+            "danmoeum" => Some(Self::Danmoeum),
+            "motorola" => Some(Self::Motorola),
             "3-sun1990" => Some(Self::Sun1990),
             "3-91_noshift" => Some(Self::FinalNoShift),
             "3-2011" => Some(Self::Year2011),
@@ -105,8 +177,19 @@ impl LayoutComposer {
     /// never a consonant from the next vowel. Raw push uses explicit '|'.
     pub fn push_at(&mut self, key: char, elapsed_ms: u64) {
         let repeated = match self.layout {
-            Layout::Cheonjiin => matches!(key, '0' | '4'..='9'),
-            Layout::Naratgul => matches!(key, '3' | '6'),
+            Layout::Cheonjiin | Layout::CheonjiinFlick => matches!(key, '0' | '4'..='9'),
+            Layout::CheonjiinBottom => matches!(key, '1'..='7'),
+            Layout::CheonjiinSide => matches!(key, '0' | '1' | '2' | '4' | '5' | '7' | '8'),
+            Layout::Naratgul | Layout::NaratgulFlick => matches!(key, '3' | '6'),
+            Layout::Sky2 | Layout::Vega | Layout::Motorola => {
+                key.is_ascii_digit() || matches!(key, '*' | '#')
+            }
+            Layout::DubeolsikMobile | Layout::CheonjiinPlus | Layout::Danmoeum => {
+                matches!(
+                    key,
+                    'q' | 'w' | 'e' | 'r' | 't' | 'o' | 'p' | 'h' | 'u' | 'y' | 'n'
+                )
+            }
             _ => false,
         };
         let start = self.keys.len();
@@ -131,6 +214,42 @@ impl LayoutComposer {
     pub fn text(&self) -> String {
         match self.layout {
             Layout::Dubeolsik => compose(&self.keys),
+            Layout::DubeolsikMobile => self
+                .keys
+                .split('|')
+                .map(mobile_ko::dubeolsik_mobile)
+                .collect(),
+            Layout::OpenMoa => self.keys.split('|').map(mobile_ko::openmoa).collect(),
+            Layout::CheonjiinPlus => self
+                .keys
+                .split('|')
+                .map(mobile_ko::cheonjiin_plus)
+                .collect(),
+            Layout::CheonjiinBottom => self
+                .keys
+                .split('|')
+                .map(mobile_ko::cheonjiin_bottom)
+                .collect(),
+            Layout::CheonjiinSide => self
+                .keys
+                .split('|')
+                .map(mobile_ko::cheonjiin_side)
+                .collect(),
+            Layout::CheonjiinFlick => self
+                .keys
+                .split('|')
+                .map(mobile_ko::cheonjiin_flick)
+                .collect(),
+            Layout::NaratgulPlus => self.keys.split('|').map(mobile_ko::naratgul_plus).collect(),
+            Layout::NaratgulFlick => self
+                .keys
+                .split('|')
+                .map(mobile_ko::naratgul_flick)
+                .collect(),
+            Layout::Sky2 => mobile_ko::sky2(&self.keys),
+            Layout::Vega => mobile_ko::vega(&self.keys),
+            Layout::Danmoeum => self.keys.split('|').map(mobile_ko::danmoeum).collect(),
+            Layout::Motorola => mobile_ko::motorola(&self.keys),
             Layout::Sebeolsik390 | Layout::Sebeolsik391 => {
                 three_set(&self.keys, self.layout == Layout::Sebeolsik391)
             }

@@ -19,6 +19,9 @@ void gauss_mobile_free(GaussMobileEngine *ptr);
 /** Switch active locale (e.g. "ko", "en", "ja", "fr", "de", "pinyin"). Returns true on success. */
 bool gauss_mobile_set_locale(GaussMobileEngine *ptr, const char *locale_utf8);
 
+/** Switch active layout (e.g. "dubeolsik", "openmoa", "cheonjiin-plus", "sky2", "vega", "danmoeum"). Returns true on success. */
+bool gauss_mobile_set_layout(GaussMobileEngine *ptr, const char *layout_utf8);
+
 /** Mark current input field as sensitive/password/no-personalized-learning. Disables LM expansion & suggestions. */
 void gauss_mobile_set_sensitive(GaussMobileEngine *ptr, bool is_sensitive);
 

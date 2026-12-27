@@ -5,8 +5,9 @@
 
 use crate::{
     gauss_mobile_backspace, gauss_mobile_commit, gauss_mobile_free, gauss_mobile_key,
-    gauss_mobile_new, gauss_mobile_reset, gauss_mobile_set_category, gauss_mobile_set_locale,
-    gauss_mobile_set_sensitive, gauss_mobile_string_free, gauss_mobile_tap, GaussMobileEngine,
+    gauss_mobile_new, gauss_mobile_reset, gauss_mobile_set_category, gauss_mobile_set_layout,
+    gauss_mobile_set_locale, gauss_mobile_set_sensitive, gauss_mobile_string_free,
+    gauss_mobile_tap, GaussMobileEngine,
 };
 use std::{
     ffi::{c_char, c_void, CStr, CString},
@@ -146,6 +147,28 @@ pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_setLocale(
             return JNI_FALSE;
         };
         if gauss_mobile_set_locale(handle_to_ptr(handle), c_locale.as_ptr()) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }))
+    .unwrap_or(JNI_FALSE)
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null) and `handle` a valid engine handle.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_setLayout(
+    env: *mut JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    layout: JString,
+) -> JBoolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(c_layout) = jstring_to_cstring(env, layout) else {
+            return JNI_FALSE;
+        };
+        if gauss_mobile_set_layout(handle_to_ptr(handle), c_layout.as_ptr()) {
             JNI_TRUE
         } else {
             JNI_FALSE

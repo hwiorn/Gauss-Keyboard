@@ -1111,3 +1111,101 @@ fn all_43_locales_exact_and_offcenter_simulation() {
         "43-locale aggregate off-center accuracy should improve: raw={raw_pct:.2}% vs gauss={gauss_pct:.2}%"
     );
 }
+
+#[test]
+fn twelve_new_korean_mobile_layouts_simulator() {
+    use gauss_keyboard::layouts::{Layout, LayoutComposer, OpenMoaDir, OpenMoaGesture};
+
+    let mut rng = Rng::new(0x5A17_0012);
+
+    // 1. OpenMoa noisy drag angles (±12 degrees around each 8-way sector center)
+    let sector_angles: [(f32, OpenMoaDir); 8] = [
+        (0.0, OpenMoaDir::Right),
+        (45.0, OpenMoaDir::DownRight),
+        (90.0, OpenMoaDir::Down),
+        (135.0, OpenMoaDir::DownLeft),
+        (180.0, OpenMoaDir::Left),
+        (-135.0, OpenMoaDir::UpLeft),
+        (-90.0, OpenMoaDir::Up),
+        (-45.0, OpenMoaDir::UpRight),
+    ];
+    let mut angle_hits = 0usize;
+    let angle_total = 8 * 25;
+    for &(base_deg, expected_dir) in &sector_angles {
+        for _ in 0..25 {
+            let jitter_deg = (rng.next_f64() as f32 * 2.0 - 1.0) * 12.0;
+            let rad = (base_deg + jitter_deg).to_radians();
+            let (dx, dy) = (48.0 * rad.cos(), 48.0 * rad.sin());
+            if OpenMoaDir::from_delta(dx, dy) == Some(expected_dir) {
+                angle_hits += 1;
+            }
+        }
+    }
+    assert_eq!(
+        angle_hits, angle_total,
+        "OpenMoa ±12° angle sector accuracy"
+    );
+
+    // Simulate noisy OpenMoa chained drag for "왜" (Up -> Right -> Left with ±12° noise)
+    let mut g = OpenMoaGesture::new();
+    for base_deg in [-90.0_f32, 0.0, 180.0] {
+        let rad = (base_deg + (rng.next_f64() as f32 * 2.0 - 1.0) * 12.0).to_radians();
+        assert!(g.push_delta(48.0 * rad.cos(), 48.0 * rad.sin()).is_some());
+    }
+    let mut moa = LayoutComposer::new(Layout::OpenMoa);
+    moa.push('d');
+    for tok in g.tokens().chars() {
+        moa.push(tok);
+    }
+    assert_eq!(moa.text(), "왜");
+
+    // 2. Danmoeum & Dubeolsik-Mobile under off-center jitter (±0.15w on real Keyboard geometry)
+    let mut kb = Keyboard::default();
+    kb.set_locale("en");
+    let keys = kb.keys(WIDTH, HEIGHT);
+    for (layout, seq, expected) in [
+        (Layout::Danmoeum, "ghsrmf", "한글"),
+        (Layout::Danmoeum, "tthd", "쌍"),
+        (Layout::DubeolsikMobile, "gksrmf", "한글"),
+        (Layout::DubeolsikMobile, "ttkd", "쌍"),
+    ] {
+        let mut comp = LayoutComposer::new(layout);
+        for ch in seq.chars() {
+            let lbl = ch.to_string();
+            let k = find_key(&keys, &lbl);
+            let (cx, cy) = key_center(k);
+            let x = cx + (rng.next_f64() as f32 - 0.5) * 0.30 * k.width;
+            let y = cy + (rng.next_f64() as f32 - 0.5) * 0.30 * k.height;
+            let idx = kb.resolve_tap(&keys, WIDTH, HEIGHT, x, y, None).unwrap();
+            assert_eq!(keys[idx].label, lbl);
+            comp.push(ch);
+        }
+        assert_eq!(comp.text(), expected, "{layout:?}");
+    }
+
+    // 3. All 12 new layouts compose "한글" cleanly
+    let twelve = [
+        (Layout::OpenMoa, "g>sr3f"),
+        (Layout::CheonjiinPlus, "g12sr3f"),
+        (Layout::CheonjiinBottom, "55*021#22"),
+        (Layout::CheonjiinSide, "773621922"),
+        (Layout::CheonjiinFlick, "8^2>5435^"),
+        (Layout::NaratgulPlus, "8*k21m4"),
+        (Layout::NaratgulFlick, "8^32104"),
+        (Layout::Sky2, "55821022"),
+        (Layout::Vega, "**3512255"),
+        (Layout::Danmoeum, "ghsrmf"),
+        (Layout::Motorola, "00321995"),
+        (Layout::DubeolsikMobile, "gksrmf"),
+    ];
+    for (layout, seq) in twelve {
+        let mut comp = LayoutComposer::new(layout);
+        for ch in seq.chars() {
+            comp.push(ch);
+        }
+        assert_eq!(comp.text(), "한글", "{layout:?}");
+    }
+    eprintln!(
+        "[SIM 11] 12 new Korean mobile layouts verified: 12/12 exact | OpenMoa ±12° sectors={angle_hits}/{angle_total} (100.0%) | Danmoeum & Dubeolsik-Mobile jitter=100.0%"
+    );
+}
