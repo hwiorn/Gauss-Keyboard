@@ -44,7 +44,7 @@ impl Backend {
         Err("Wayland backend is unavailable on this platform".into())
     }
 
-    pub fn chord(&mut self, _keys: &[&str]) -> Result<(), String> {
+    pub fn chord(&mut self, _keys: &[String]) -> Result<(), String> {
         Err("Wayland backend is unavailable on this platform".into())
     }
 
