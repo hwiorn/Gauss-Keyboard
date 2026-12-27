@@ -1,0 +1,357 @@
+use super::{Action, Key, Keyboard, LayoutMode, Panel, SpaceGesture, MODS};
+
+const HOLD_MS: u64 = 450;
+const SLOP: f32 = 8.;
+const FLICK: f32 = 18.;
+
+#[derive(Default)]
+pub struct Pointer(Option<Stroke>);
+
+struct Stroke {
+    keys: Vec<Key>,
+    origin: usize,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+    start: u64,
+    path: String,
+    steps: (i32, i32),
+    moved: bool,
+    handled: bool,
+    panel: Option<(bool, Panel)>,
+}
+
+fn locate(keys: &[Key], x: f32, y: f32) -> Option<usize> {
+    keys.iter()
+        .position(|p| x >= p.x && x < p.x + p.width && y >= p.y && y < p.y + p.height)
+}
+
+fn letter(key: &Key) -> bool {
+    !key.suggestion && key.label.len() == 1 && key.label.as_bytes()[0].is_ascii_lowercase()
+}
+
+impl Pointer {
+    pub fn down(&mut self, k: &Keyboard, width: f32, height: f32, x: f32, y: f32, now_ms: u64) {
+        let keys = k.keys(width, height);
+        self.0 = locate(&keys, x, y).map(|origin| {
+            let key = &keys[origin];
+            let right = x >= width * 0.5;
+            let panel = (k.mode == LayoutMode::Split
+                && !k.glide_pad
+                && !key.suggestion
+                && key.label == "Mode")
+                .then_some((right, k.panels[right as usize]));
+            let path = if letter(key) {
+                key.label.clone()
+            } else {
+                String::new()
+            };
+            Stroke {
+                keys,
+                origin,
+                width,
+                height,
+                x,
+                y,
+                start: now_ms,
+                path,
+                steps: (0, 0),
+                moved: false,
+                handled: false,
+                panel,
+            }
+        });
+    }
+
+    pub fn cancel(&mut self, k: &mut Keyboard) {
+        if let Some((right, original)) = self.0.take().and_then(|s| s.panel) {
+            k.panels[right as usize] = original;
+        }
+        k.reset_input();
+    }
+
+    pub fn move_to(&mut self, k: &mut Keyboard, x: f32, y: f32, now_ms: u64) -> Vec<Action> {
+        if !x.is_finite() || !y.is_finite() {
+            self.cancel(k);
+            return vec![];
+        }
+        let Some(s) = self.0.as_mut() else {
+            return vec![];
+        };
+        let (dx, dy) = (x - s.x, y - s.y);
+        s.moved |= dx.abs().max(dy.abs()) >= SLOP;
+        let key = &s.keys[s.origin];
+        if key.suggestion {
+            return vec![];
+        }
+        if let Some((right, p)) = s.panel {
+            if s.moved {
+                k.set_panel(right, p.x + dx / s.width, p.y + dy / s.height, p.w, p.h);
+                s.handled = true;
+            }
+            return vec![];
+        }
+        match key.label.as_str() {
+            "Space" => {
+                if now_ms.saturating_sub(s.start) >= HOLD_MS {
+                    k.hold("Space", true);
+                    s.handled = true;
+                }
+                let steps = ((dx / 16.) as i32, (dy / 22.) as i32);
+                if steps != s.steps {
+                    let delta = (
+                        steps.0.saturating_sub(s.steps.0),
+                        steps.1.saturating_sub(s.steps.1),
+                    );
+                    s.steps = steps;
+                    if k.space_gesture == SpaceGesture::Language && s.handled {
+                        return vec![];
+                    }
+                    s.handled = true;
+                    return k.space_drag(delta.0, delta.1, false);
+                }
+            }
+            "Backspace" => {
+                let n = ((-dx / 32.) as usize).min(128);
+                if n != k.preview {
+                    s.handled = true;
+                    return k.delete_drag(n);
+                }
+            }
+            _ if !s.path.is_empty() && s.moved => {
+                if let Some(i) = locate(&s.keys, x, y) {
+                    let to = &s.keys[i];
+                    if letter(to) && !s.path.ends_with(&to.label) && s.path.len() < 256 {
+                        s.path.push_str(&to.label);
+                    }
+                }
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    pub fn up(&mut self, k: &mut Keyboard, x: f32, y: f32, now_ms: u64) -> Vec<Action> {
+        let mut actions = self.move_to(k, x, y, now_ms);
+        let Some(s) = self.0.take() else {
+            return actions;
+        };
+        let key = &s.keys[s.origin];
+        let end = locate(&s.keys, x, y);
+        if s.handled {
+            if key.label == "Backspace" {
+                actions.extend(k.finish_delete(false));
+            }
+            if key.label == "Space" {
+                k.hold("Space", false);
+            }
+            return actions;
+        }
+        if !key.suggestion {
+            if s.moved
+                && (MODS.contains(&key.label.as_str()) || key.label == "123")
+                && end != Some(s.origin)
+            {
+                if let Some(target) = end.map(|i| &s.keys[i]).filter(|target| !target.suggestion) {
+                    return k.drag_to(&key.label, &target.label);
+                }
+                return vec![];
+            }
+            if s.path.len() > 1 {
+                return vec![Action::Glide(s.path)];
+            }
+            let up = s.y - y;
+            if up >= FLICK && up > 1.5 * (x - s.x).abs() {
+                if k.flick_enabled {
+                    if let Some(a) = k.custom_output(key, false) {
+                        return vec![a];
+                    }
+                }
+                let result = k.flick_up(&key.label);
+                if !result.is_empty() {
+                    return result;
+                }
+            }
+            if !s.moved && now_ms.saturating_sub(s.start) >= HOLD_MS {
+                if let Some(a) = k.custom_output(key, true) {
+                    return vec![a];
+                }
+                let result = k.long_press(&key.label);
+                if !result.is_empty() {
+                    return result;
+                }
+            }
+        }
+        if end == Some(s.origin) {
+            k.activate(key)
+        } else {
+            vec![]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::*;
+
+    fn xy(kb: &Keyboard, name: &str) -> (f32, f32) {
+        let key = kb
+            .keys(1000., 500.)
+            .into_iter()
+            .find(|p| p.label == name)
+            .unwrap();
+        (key.x + key.width / 2., key.y + key.height / 2.)
+    }
+    fn start(kb: &Keyboard, key: &str) -> (Pointer, f32, f32) {
+        let mut p = Pointer::default();
+        let (x, y) = xy(kb, key);
+        p.down(kb, 1000., 500., x, y, 100);
+        (p, x, y)
+    }
+
+    #[test]
+    fn tap_flick_and_long_press_are_exclusive() {
+        let mut k = Keyboard::default();
+        let (mut p, x, y) = start(&k, "a");
+        assert_eq!(p.up(&mut k, x + 3., y - 2., 145), [Text("a".into())]);
+        assert!(p.up(&mut k, x, y, 147).is_empty());
+        let (mut p, x, y) = start(&k, "q");
+        assert_eq!(p.up(&mut k, x, y - 25., 190), [Text("1".into())]);
+        let (mut p, x, y) = start(&k, "w");
+        assert_eq!(p.up(&mut k, x, y, 600), [Text("2".into())]);
+        let (mut p, x, y) = start(&k, "Mode");
+        assert_eq!(p.up(&mut k, x, y, 951), [ShowLayouts]);
+    }
+
+    #[test]
+    fn glide_distinguishes_flick_and_collapses_jitter() {
+        let mut k = Keyboard::default();
+        let (mut p, _, _) = start(&k, "s");
+        for label in ["s", "w", "w", "i", "p"] {
+            let (x, y) = xy(&k, label);
+            assert!(p.move_to(&mut k, x, y, 175).is_empty());
+        }
+        let (x, y) = xy(&k, "e");
+        assert_eq!(p.up(&mut k, x, y, 840), [Glide("swipe".into())]);
+        let (mut p, _, _) = start(&k, "a");
+        let (x, y) = xy(&k, "q");
+        assert_eq!(p.up(&mut k, x, y, 270), [Glide("aq".into())]);
+    }
+
+    #[test]
+    fn space_moves_are_incremental_and_dragged_chord_is_transient() {
+        let mut k = Keyboard::default();
+        let (mut p, x, y) = start(&k, "Space");
+        assert_eq!(p.move_to(&mut k, x - 18., y, 165), [Key("Left".into())]);
+        assert!(p.up(&mut k, x - 18., y, 180).is_empty());
+        let (mut p, x, y) = start(&k, "Space");
+        p.move_to(&mut k, x, y, 630);
+        assert!(k.trackpad);
+        assert_eq!(p.up(&mut k, x, y + 24., 700), [Key("Down".into())]);
+        assert!(!k.trackpad);
+        let (mut p, _, _) = start(&k, "Ctrl");
+        let (x, y) = xy(&k, "p");
+        assert_eq!(
+            p.up(&mut k, x, y, 410),
+            [Chord(vec!["Ctrl".into(), "p".into()])]
+        );
+        assert!(!k.active("Ctrl"));
+    }
+
+    #[test]
+    fn delete_reversal_and_focus_cancellation_never_submit() {
+        let mut k = Keyboard::default();
+        let (mut p, x, y) = start(&k, "Backspace");
+        assert_eq!(p.move_to(&mut k, x - 65., y, 130), [PreviewDelete(2)]);
+        assert_eq!(p.move_to(&mut k, x - 33., y, 140), [PreviewDelete(1)]);
+        assert_eq!(p.up(&mut k, x - 33., y, 150), [DeleteWords(1)]);
+        let (mut p, x, y) = start(&k, "Backspace");
+        p.move_to(&mut k, x - 40., y, 150);
+        p.move_to(&mut k, x, y, 160);
+        assert!(p.up(&mut k, x, y, 170).is_empty());
+        let (mut p, x, y) = start(&k, "Backspace");
+        k.tap("Shift");
+        p.move_to(&mut k, x - 55., y, 130);
+        p.cancel(&mut k);
+        assert!(p.up(&mut k, x, y, 180).is_empty());
+        assert!(k.finish_delete(false).is_empty());
+        assert!(!k.active("Shift"));
+    }
+
+    #[test]
+    fn split_drag_is_local_clamped_and_reversible_on_cancel() {
+        let mut k = Keyboard {
+            mode: LayoutMode::Split,
+            ..Keyboard::default()
+        };
+        let keys = k.keys(1000., 500.);
+        assert_eq!(keys.iter().filter(|key| key.label == "Mode").count(), 2);
+        let [left, right] = k.panels;
+        let (mut p, x, y) = start(&k, "Mode");
+        p.move_to(&mut k, x - 100., y - 700., 300);
+        assert_eq!(k.panels[0].y, 0.);
+        assert_eq!(k.panels[0].x, 0.);
+        assert_eq!(k.panels[1].y, right.y);
+        p.cancel(&mut k);
+        assert_eq!(k.panels[0].y, left.y);
+        let (mut p, x, y) = start(&k, "Mode");
+        assert!(p.up(&mut k, x, y - 80., 300).is_empty());
+        assert!(k.panels[0].y < left.y);
+    }
+
+    #[test]
+    fn no_input_when_pointer_lost_or_outside() {
+        let mut k = Keyboard::default();
+        let (mut p, x, y) = start(&k, "Enter");
+        assert!(p.up(&mut k, x, y - 220., 200).is_empty());
+        let (mut p, x, _) = start(&k, "Enter");
+        assert!(p.up(&mut k, x, f32::NAN, 240).is_empty());
+        p.down(&k, 1000., 500., -10., -30., 300);
+        assert!(p.up(&mut k, x, y, 350).is_empty());
+    }
+}
+
+#[test]
+fn custom_layout_controls_hit_testing_and_text() {
+    use crate::settings::LayoutKey;
+    let mut k = Keyboard::default();
+    k.set_custom_layout(&[
+        LayoutKey {
+            tap: "각".into(),
+            flick: "!".into(),
+            hold: "::".into(),
+            width: 96,
+            ..Default::default()
+        },
+        LayoutKey {
+            tap: "나".into(),
+            width: 48,
+            ..Default::default()
+        },
+        LayoutKey {
+            tap: "?".into(),
+            layer: "symbols".into(),
+            ..Default::default()
+        },
+    ]);
+    let keys = k.keys(800., 500.);
+    let a = keys.iter().find(|p| p.label == "각").unwrap();
+    let b = keys.iter().find(|p| p.label == "나").unwrap();
+    assert!(a.width > b.width * 1.9);
+    let x = a.x + a.width / 2.;
+    let y = a.y + a.height / 2.;
+    let mut pointer = Pointer::default();
+    for (dy, t, result) in [(0., 150, "각"), (-25., 210, "!"), (0., 640, "::")] {
+        pointer.down(&k, 800., 500., x, y, 100);
+        assert_eq!(
+            pointer.up(&mut k, x, y + dy, t),
+            [Action::Text(result.into())]
+        );
+    }
+    k.tap("123");
+    assert!(k.keys(800., 500.).iter().any(|p| p.label == "?"));
+    k.set_custom_layout(&[]);
+    assert!(k.keys(800., 500.).iter().any(|p| p.label == "q"));
+}

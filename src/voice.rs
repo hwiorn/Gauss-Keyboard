@@ -469,3 +469,6 @@ impl Styler {
 #[cfg(test)]
 #[path = "voice/tests.rs"]
 mod tests;
+
+mod local;
+pub use local::cli;

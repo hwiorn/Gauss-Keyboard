@@ -217,6 +217,60 @@ impl Settings {
         }
         Ok(())
     }
+    pub fn primary_language(&mut self, language: &str) -> io::Result<()> {
+        let index = self
+            .languages
+            .iter()
+            .position(|l| l == language)
+            .ok_or_else(|| invalid("inactive language"))?;
+        self.languages[..=index].rotate_right(1);
+        Ok(())
+    }
+    pub fn add_word(&mut self, word: &str) -> io::Result<()> {
+        let word = word.trim();
+        if word.is_empty()
+            || word.chars().count() > 80
+            || word.chars().any(char::is_control)
+            || self.dictionary.iter().any(|w| w == word)
+        {
+            return Err(invalid("Expected a new single line word (1–80 characters)"));
+        }
+        self.dictionary.push(word.to_owned());
+        Ok(())
+    }
+    pub fn backup_path() -> io::Result<PathBuf> {
+        Ok(Self::path()?.with_file_name("backup.json"))
+    }
+    pub fn export_file(&self, path: &Path, include_dictionary: bool) -> io::Result<()> {
+        let json = if include_dictionary {
+            self.backup()?
+        } else {
+            self.backup_without_dictionary()?
+        };
+        Self::restore(&json)?.save_to(path)
+    }
+    pub fn import_file(&mut self, path: &Path, include_dictionary: bool) -> io::Result<()> {
+        let mut data = String::new();
+        fs::File::open(path)?
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_string(&mut data)?;
+        let mut next = if include_dictionary {
+            Self::restore(&data)?
+        } else {
+            let mut s = self.clone();
+            s.restore_without_dictionary(&data)?;
+            s
+        };
+        // Imported preferences cannot grant new network, microphone, or clipboard permissions.
+        next.clipboard_enabled &= self.clipboard_enabled;
+        next.voice_enabled &= self.voice_enabled;
+        next.shortcuts_enabled &= self.shortcuts_enabled;
+        for (id, profile) in &mut next.profiles {
+            profile.cloud &= self.profiles.get(id).is_some_and(|p| p.cloud);
+        }
+        *self = next;
+        Ok(())
+    }
     fn path() -> io::Result<PathBuf> {
         env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)

@@ -1,4 +1,8 @@
 //! UI-independent keyboard geometry and gesture interpretation.
+#[path = "keyboard/pointer.rs"]
+mod pointer;
+use crate::settings::LayoutKey;
+pub use pointer::Pointer;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
@@ -22,6 +26,7 @@ pub enum SpaceGesture {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Text(String),
+    Glide(String),
     Key(String),
     Chord(Vec<String>),
     SelectSuggestion(String),
@@ -35,6 +40,7 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Key {
     pub label: String,
+    custom: Option<usize>,
     pub suggestion: bool,
     pub x: f32,
     pub y: f32,
@@ -146,6 +152,7 @@ pub struct Keyboard {
     pub selecting: bool,
     pub trackpad: bool,
     panels: [Panel; 2],
+    custom: Vec<LayoutKey>,
     held: BTreeSet<String>,
     once: BTreeSet<String>,
     locked: BTreeSet<String>,
@@ -170,7 +177,11 @@ impl Default for Keyboard {
             space_gesture: SpaceGesture::Cursor,
             selecting: false,
             trackpad: false,
-            panels: [Panel::new(0., 0., 0.43, 1.), Panel::new(0.57, 0., 0.43, 1.)],
+            panels: [
+                Panel::new(0., 0.28, 0.43, 0.72),
+                Panel::new(0.57, 0.28, 0.43, 0.72),
+            ],
+            custom: vec![],
             held: BTreeSet::new(),
             once: BTreeSet::new(),
             locked: BTreeSet::new(),
@@ -181,6 +192,23 @@ impl Default for Keyboard {
 }
 
 impl Keyboard {
+    pub fn set_custom_layout(&mut self, layout: &[LayoutKey]) {
+        if self.custom != layout {
+            self.reset_input();
+            self.custom = layout.to_vec();
+        }
+    }
+
+    fn custom_output(&self, key: &Key, hold: bool) -> Option<Action> {
+        let item = self.custom.get(key.custom?)?;
+        let text = if hold { &item.hold } else { &item.flick };
+        if text.is_empty() || text.contains(char::is_control) {
+            None
+        } else {
+            Some(Action::Text(text.clone()))
+        }
+    }
+
     pub fn set_panel(&mut self, right: bool, x: f32, y: f32, width: f32, height: f32) {
         if ![x, y, width, height].iter().all(|n| n.is_finite()) {
             return;
@@ -216,28 +244,51 @@ impl Keyboard {
         if self.show_functions && !self.function_keys.is_empty() {
             rows.push(self.function_keys.clone());
         }
-        let suggestion_row =
-            (self.show_suggestions && !self.suggestions.is_empty()).then_some(rows.len());
+        // Preserve touch targets as predictions appear or disappear.
+        let suggestion_row = self.show_suggestions.then_some(rows.len());
         if suggestion_row.is_some() {
             rows.push(self.suggestions.clone());
         }
-        for (index, row) in ["qwertyuiop", "asdfghjkl", "zxcvbnm"].iter().enumerate() {
-            let mut keys: Vec<_> = row
-                .chars()
-                .map(|c| {
-                    let s = c.to_string();
-                    if self.symbols {
-                        symbol(&s).unwrap_or(c).to_string()
-                    } else {
-                        s
-                    }
-                })
-                .collect();
-            if index == 2 {
-                keys.insert(0, "Shift".into());
-                keys.push("Backspace".into());
+        let layer = if self.symbols { "symbols" } else { "base" };
+        let groups = self
+            .custom
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| k.layer == layer && k.width > 0 && k.height > 0)
+            .collect::<Vec<_>>();
+        let custom_at = rows.len();
+        let mut custom_rows: Vec<Vec<(usize, &LayoutKey)>> = Vec::new();
+        if !groups.is_empty() {
+            let mut by_row = std::collections::BTreeMap::new();
+            for (idx, item) in groups {
+                by_row
+                    .entry(item.row)
+                    .or_insert_with(Vec::new)
+                    .push((idx, item));
             }
-            rows.push(keys);
+            custom_rows = by_row.into_values().collect();
+            for row in &custom_rows {
+                rows.push(row.iter().map(|(_, item)| item.tap.clone()).collect());
+            }
+        } else {
+            for (index, row) in ["qwertyuiop", "asdfghjkl", "zxcvbnm"].iter().enumerate() {
+                let mut keys: Vec<_> = row
+                    .chars()
+                    .map(|c| {
+                        let s = c.to_string();
+                        if self.symbols {
+                            symbol(&s).unwrap_or(c).to_string()
+                        } else {
+                            s
+                        }
+                    })
+                    .collect();
+                if index == 2 {
+                    keys.insert(0, "Shift".into());
+                    keys.push("Backspace".into());
+                }
+                rows.push(keys);
+            }
         }
         rows.push(
             [
@@ -259,40 +310,70 @@ impl Keyboard {
             _ => Panel::new(0., 0., 1., 1.),
         };
         let mut out = Vec::new();
+        let custom_at_row = |i: usize| i.checked_sub(custom_at).and_then(|i| custom_rows.get(i));
+        let heights: Vec<_> = (0..rows.len())
+            .map(|i| {
+                custom_at_row(i)
+                    .and_then(|row| {
+                        row.iter()
+                            .map(|(_, k)| f32::from(k.height) + f32::from(k.gap))
+                            .reduce(f32::max)
+                    })
+                    .unwrap_or(48.)
+            })
+            .collect();
+        let total_height = heights.iter().sum::<f32>();
+        let mut top = 0.;
         for (i, row) in rows.iter().enumerate() {
-            let mut place = |keys: &[String], p: Panel| {
-                let units = |s: &String| if s == "Space" { 3. } else { 1. };
-                if keys.is_empty() {
+            let mut place = |indices: std::ops::Range<usize>, p: Panel| {
+                let dimensions = |j: usize| {
+                    if let Some(&(idx, k)) = custom_at_row(i).and_then(|r| r.get(j)) {
+                        (
+                            Some(idx),
+                            f32::from(k.width),
+                            f32::from(k.height),
+                            f32::from(k.gap),
+                        )
+                    } else {
+                        (None, if row[j] == "Space" { 144. } else { 48. }, 48., 0.)
+                    }
+                };
+                if indices.is_empty() {
                     return;
                 }
-                let unit = width * p.w / keys.iter().map(units).sum::<f32>();
-                let h = height * p.h / rows.len() as f32;
+                let sx = width * p.w
+                    / indices
+                        .clone()
+                        .map(|j| {
+                            let (_, w, _, g) = dimensions(j);
+                            w + g
+                        })
+                        .sum::<f32>();
+                let sy = height * p.h / total_height;
                 let mut x = p.x * width;
-                for label in keys {
-                    let w = unit * units(label);
+                for j in indices {
+                    let (custom, w, h, g) = dimensions(j);
                     out.push(Key {
-                        label: label.clone(),
+                        label: row[j].clone(),
+                        custom,
                         suggestion: suggestion_row == Some(i),
-                        x,
-                        y: p.y * height + h * i as f32,
-                        width: w,
-                        height: h,
+                        x: x + sx * g / 2.,
+                        y: p.y * height + sy * (top + g / 2.),
+                        width: sx * w,
+                        height: sy * h,
                     });
-                    x += w;
+                    x += sx * (w + g);
                 }
             };
             if split {
                 let mid = row.len().div_ceil(2);
-                place(&row[..mid], self.panels[0]);
-                let start = if row.get(mid - 1).is_some_and(|l| l == "Space") {
-                    mid - 1
-                } else {
-                    mid
-                };
-                place(&row[start..], self.panels[1]);
+                let footer = i + 1 == rows.len();
+                place(0..mid + usize::from(footer), self.panels[0]);
+                place(mid - usize::from(footer)..row.len(), self.panels[1]);
             } else {
-                place(row, panel);
+                place(0..row.len(), panel);
             }
+            top += heights[i];
         }
         out
     }
@@ -335,6 +416,17 @@ impl Keyboard {
     /// Prefer this over tap when showing suggestion keys, which may have reserved labels.
     pub fn activate(&mut self, key: &Key) -> Vec<Action> {
         if !key.suggestion {
+            if key.custom.is_some()
+                && !printable(&key.label)
+                && !is_named(&key.label)
+                && !MODS.contains(&key.label.as_str())
+            {
+                if key.label.contains(char::is_control) || key.label.is_empty() {
+                    return vec![];
+                }
+                self.once.clear();
+                return vec![Action::Text(key.label.clone())];
+            }
             return self.tap(&key.label);
         }
         if self.show_suggestions
@@ -599,7 +691,7 @@ mod tests {
         k.set_panel(false, 0., 0., 0.3, 0.6);
         k.set_panel(true, 0.6, 0.2, 0.4, 0.5);
         let keys = k.keys(1000., 500.);
-        assert_eq!(keys.iter().find(|p| p.label == "q").unwrap().y, 60.);
+        assert_eq!(keys.iter().find(|p| p.label == "q").unwrap().y, 100.);
         assert!(keys.iter().any(|p| p.x >= 600. && p.y >= 100.));
         k.move_split(0., 0.1);
         let moved = k.keys(1000., 500.);
@@ -652,5 +744,36 @@ fn suggestion_cannot_trigger_key_or_shadow_letter() {
         } else {
             assert_eq!(result, [Action::Text("a".into())]);
         }
+    }
+}
+#[test]
+fn suggestions_keep_typing_geometry() {
+    let mut k = Keyboard::default();
+    for mode in [
+        LayoutMode::Docked,
+        LayoutMode::Split,
+        LayoutMode::Floating,
+        LayoutMode::LeftHand,
+        LayoutMode::RightHand,
+    ] {
+        k.mode = mode;
+        k.suggestions.clear();
+        let before = k.keys(904., 272.);
+        assert!(before.iter().all(|p| !p.suggestion && !p.label.is_empty()));
+        let r = before.iter().find(|p| p.label == "r").unwrap();
+        k.suggestions.push("하늘".into());
+        let after = k.keys(904., 272.);
+        assert_eq!(
+            k.hit_test(904., 272., r.x + r.width / 2., r.y + r.height / 2.)
+                .as_deref(),
+            Some("r")
+        );
+        assert_eq!(
+            after
+                .into_iter()
+                .filter(|p| !p.suggestion)
+                .collect::<Vec<_>>(),
+            before
+        );
     }
 }

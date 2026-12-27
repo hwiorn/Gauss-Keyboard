@@ -1,7 +1,9 @@
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+mod storage;
 use std::io::{self, Read};
 use std::path::Path;
+use storage::{Counts, Transitions};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -10,6 +12,8 @@ struct Pack {
     words: BTreeMap<String, u32>,
     #[serde(default)]
     keys: BTreeMap<String, String>,
+    #[serde(default)]
+    bigrams: Transitions,
 }
 
 #[derive(Clone, Debug)]
@@ -22,19 +26,25 @@ struct Candidate {
 #[derive(Clone, Debug)]
 pub struct LanguageEngine {
     words: BTreeMap<String, Candidate>,
-    follows: BTreeMap<String, BTreeMap<String, u32>>,
-    rejected: BTreeSet<String>,
+    follows: Transitions,
+    personal: Counts,
 }
 
 impl Default for LanguageEngine {
     fn default() -> Self {
+        // Each line is an independent, authored utterance. Never form a
+        // transition across a sentence or language boundary.
+        let mut training = Counts::default();
+        for line in include_str!("language/phrases.txt").lines() {
+            training.record(line);
+        }
         let mut engine = Self {
             words: BTreeMap::new(),
-            follows: BTreeMap::new(),
-            rejected: BTreeSet::new(),
+            follows: training.bigrams,
+            personal: Counts::default(),
         };
-        for (i,word) in "keyboard hello world gauss rust linux input typing key keys keyboards type thank you language test word laptop school computer email spell writing 안녕 안녕하세요 한글 키보드 가우스 오늘은 학교에서 친구들을 만났습니다 감사합니다 입력 자판 테스트".split_whitespace().enumerate() {
-            engine.add(word,100-i as u32,None);
+        for (word, freq) in training.words {
+            engine.add(&word, freq, None);
         }
         engine
     }
@@ -70,10 +80,7 @@ impl LanguageEngine {
 
     /// JSON: {"language":"fr","words":{"bonjour":90},"keys":{"bonjour":"bonjour"}}.
     pub fn load_pack(&mut self, path: &Path) -> io::Result<()> {
-        let file = std::fs::File::open(path)?;
-        if !file.metadata()?.is_file() {
-            return Err(bad_pack());
-        }
+        let file = storage::open_file(path)?;
         self.import(file)
     }
 
@@ -84,7 +91,18 @@ impl LanguageEngine {
             return Err(bad_pack());
         }
         let pack: Pack = serde_json::from_slice(&bytes).map_err(|_| bad_pack())?;
-        if pack.language.is_empty()
+        if !pack
+            .language
+            .split('-')
+            .all(|s| !s.is_empty() && s.len() <= 8)
+            || !pack.language.starts_with(|c: char| c.is_ascii_alphabetic())
+            || pack.bigrams.iter().any(|(prev, next)| {
+                !pack.words.contains_key(prev)
+                    || next
+                        .iter()
+                        .any(|(word, n)| !pack.words.contains_key(word) || *n == 0)
+            })
+            || pack.language.is_empty()
             || pack.language.len() > 35
             || !pack
                 .language
@@ -99,6 +117,12 @@ impl LanguageEngine {
                 .any(|(word, key)| !pack.words.contains_key(word) || !valid(key))
         {
             return Err(bad_pack());
+        }
+        for (previous, next) in pack.bigrams {
+            let pairs = self.follows.entry(previous.to_lowercase()).or_default();
+            for (word, n) in next {
+                pairs.insert(word.to_lowercase(), n);
+            }
         }
         for (word, f) in pack.words {
             self.add(&word, f, pack.keys.get(&word));
@@ -121,21 +145,37 @@ impl LanguageEngine {
             .unwrap_or("")
             .to_lowercase();
         let next = self.follows.get(&context);
+        let learned = self.personal.bigrams.get(&context);
+
+        let total: u64 = self
+            .words
+            .values()
+            .map(|c| u64::from(c.frequency))
+            .chain(self.personal.words.values().map(|n| u64::from(*n)))
+            .sum();
         let key = physical(&last);
         let mut hits = Vec::new();
         for (word, entry) in &self.words {
-            let weight = next.and_then(|w| w.get(word)).copied().unwrap_or_default();
+            let weight: u64 = next
+                .into_iter()
+                .chain(learned)
+                .filter_map(|row| row.get(word))
+                .map(|n| u64::from(*n))
+                .sum();
+            // Bigram posterior with a unigram prior. Rank without floating
+            // point by cancelling the common denominator (N(context)+1)*N.
+            let count = u64::from(entry.frequency)
+                + u64::from(*self.personal.words.get(word).unwrap_or(&0));
+            let score = u128::from(weight) * u128::from(total) + u128::from(count);
             let class = if last.is_empty() {
                 if weight == 0 {
                     continue;
                 }
                 0
-            } else if word == &last {
+            } else if word.starts_with(&last) {
                 0
             } else if entry.keys == key {
                 1
-            } else if word.starts_with(&last) {
-                2
             } else if entry.keys.starts_with(&key) {
                 3
             } else if last.len() >= 3 && single_edit(&last, word) {
@@ -143,27 +183,23 @@ impl LanguageEngine {
             } else {
                 continue;
             };
-            hits.push((
-                class,
-                std::cmp::Reverse(weight),
-                std::cmp::Reverse(entry.frequency),
-                word,
-            ));
+            let personal_context = learned.is_some_and(|row| row.contains_key(word));
+            hits.push(((class, !personal_context), std::cmp::Reverse(score), word));
         }
         hits.sort_unstable();
         hits.into_iter()
             .take(5)
-            .map(|(_, _, _, w)| w.clone())
+            .map(|(_, _, w)| w.clone())
             .collect()
     }
 
     pub fn correct(&self, word: &str) -> Option<String> {
         let len = word.chars().count();
-        if !(5..=64).contains(&len)
+        if !(4..=64).contains(&len)
             || !valid(word)
             || word.to_lowercase() != word
             || self.words.contains_key(word)
-            || self.rejected.contains(word)
+            || self.personal.rejected.contains(word)
         {
             return None;
         }
@@ -175,7 +211,8 @@ impl LanguageEngine {
                 .fold(0u8, |flags, c| {
                     flags
                         | match c {
-                            'a'..='z' => 1,
+                            'a'..='z' | 'À'..='ɏ' => 1,
+                            'а'..='я' | 'ё' => 8,
                             '가'..='힣' | 'ㄱ'..='ㅣ' => 2,
                             _ => 4,
                         }
@@ -189,7 +226,11 @@ impl LanguageEngine {
             .words
             .iter()
             .filter(|(other, entry)| {
-                entry.frequency >= 3 && single_edit(word, other) && scripts(other) == script
+                (entry.frequency > 0
+                    || self.personal.words.get(*other).copied().unwrap_or_default() >= 3)
+                    && (len > 4 || other.chars().count() == len)
+                    && single_edit(word, other)
+                    && scripts(other) == script
             })
             .map(|(key, _)| key);
         let hit = matches.next()?;
@@ -197,8 +238,8 @@ impl LanguageEngine {
     }
 
     pub fn reject(&mut self, word: &str) {
-        if valid(word) {
-            self.rejected.insert(word.to_lowercase());
+        if valid(word) && self.personal.rejected.len() < 8192 {
+            self.personal.rejected.insert(word.to_lowercase());
         }
     }
 
@@ -206,29 +247,12 @@ impl LanguageEngine {
         if private {
             return;
         }
-        let mut previous = None;
+        self.personal.record(text);
         for token in text.split_whitespace() {
-            if !valid(token) {
-                previous = None;
-                continue;
-            }
             let word = token.to_lowercase();
-            if let Some(c) = self.words.get_mut(&word) {
-                c.frequency = c.frequency.saturating_add(1);
-            } else if self.words.len() < 100_000 {
-                self.add(&word, 1, None);
-            } else {
-                previous = None;
-                continue;
+            if self.personal.words.contains_key(&word) && !self.words.contains_key(&word) {
+                self.add(&word, 0, None);
             }
-            if let Some(prev) = previous {
-                let pairs = self.follows.entry(prev).or_default();
-                if pairs.len() < 128 || pairs.contains_key(&word) {
-                    let n = pairs.entry(word.clone()).or_default();
-                    *n = n.saturating_add(1);
-                }
-            }
-            previous = Some(word);
         }
     }
 
@@ -249,7 +273,10 @@ impl LanguageEngine {
             }
             let edits = distance(&entry.path, &path);
             if edits <= allowance {
-                scores.push((edits, std::cmp::Reverse(entry.frequency), word));
+                let freq = entry
+                    .frequency
+                    .saturating_add(self.personal.words.get(word).copied().unwrap_or_default());
+                scores.push((edits, std::cmp::Reverse(freq), word));
             }
         }
         scores.sort_unstable();
@@ -341,6 +368,21 @@ fn physical(word: &str) -> String {
                     out.push_str(T[i + 1]);
                 }
             }
+            'а'..='я' | 'ё' => {
+                let index = if ch == 'ё' {
+                    32
+                } else {
+                    ch as usize - 'а' as usize
+                };
+                out.push(b"f,dult;pbqrkvyjghcnea[wxio]sm'.z`"[index] as char);
+            }
+            'á' | 'à' | 'â' | 'ä' => out.push('a'),
+            'é' | 'è' | 'ê' | 'ë' => out.push('e'),
+            'í' | 'ì' | 'î' | 'ï' => out.push('i'),
+            'ó' | 'ò' | 'ô' | 'ö' => out.push('o'),
+            'ú' | 'ù' | 'û' | 'ü' => out.push('u'),
+            'ñ' => out.push('n'),
+            'ç' => out.push('c'),
             _ => out.push(ch),
         }
     }

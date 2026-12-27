@@ -1,0 +1,607 @@
+use super::*;
+use crate::settings::LayoutKey;
+use std::io;
+
+#[derive(Default)]
+pub(super) struct Prefs {
+    tab: usize,
+    index: usize,
+    layout: String,
+    include_dictionary: bool,
+    confirm: Option<std::mem::Discriminant<Command>>,
+    sample: String,
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Append,
+    Remove,
+    MoveLeft,
+    MoveRight,
+    Tap,
+    Hold,
+    Flick,
+    Width,
+    Height,
+    Gap,
+    Row,
+    Layer,
+}
+fn invalid(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, msg)
+}
+impl Prefs {
+    fn name(&self) -> &str {
+        if self.layout.is_empty() {
+            "custom"
+        } else {
+            &self.layout
+        }
+    }
+    fn edit_key(
+        &mut self,
+        s: &mut Settings,
+        change: Change,
+        input: Option<&str>,
+    ) -> io::Result<()> {
+        let name = self.name().to_owned();
+        let value = || {
+            input
+                .filter(|t| {
+                    !t.is_empty() && t.chars().count() <= 32 && !t.chars().any(char::is_control)
+                })
+                .map(str::to_owned)
+                .ok_or_else(|| invalid("Copy 1–32 printable characters first"))
+        };
+        let n = s.layouts.get(&name).map_or(0, Vec::len);
+        if matches!(change, Change::Append) {
+            s.edit_key(
+                &name,
+                n,
+                LayoutKey {
+                    tap: value()?,
+                    ..LayoutKey::default()
+                },
+            )?;
+            self.index = n;
+            return Ok(());
+        }
+        let i = self.index;
+        let mut key = s
+            .layouts
+            .get(&name)
+            .and_then(|keys| keys.get(i))
+            .cloned()
+            .ok_or_else(|| invalid("Select a key first"))?;
+        match change {
+            Change::Append => unreachable!(),
+            Change::Remove => {
+                s.remove_key(&name, i)?;
+                self.index = i.min(n.saturating_sub(2));
+                return Ok(());
+            }
+            Change::MoveLeft | Change::MoveRight => {
+                let to = if matches!(change, Change::MoveLeft) {
+                    i.saturating_sub(1)
+                } else {
+                    (i + 1).min(n - 1)
+                };
+                s.move_key(&name, i, to)?;
+                self.index = to;
+                return Ok(());
+            }
+            Change::Tap => key.tap = value()?,
+            Change::Flick => key.flick = value()?,
+            Change::Hold => key.hold = value()?,
+            Change::Width => key.width = if key.width >= 128 { 32 } else { key.width + 8 },
+            Change::Height => key.height = if key.height >= 88 { 32 } else { key.height + 8 },
+            Change::Gap => key.gap = (key.gap + 2) % 18,
+            Change::Row => key.row = (key.row + 1) % 6,
+            Change::Layer => {
+                key.layer = if key.layer == "base" {
+                    "symbols"
+                } else {
+                    "base"
+                }
+                .into()
+            }
+        }
+        s.edit_key(&name, i, key)
+    }
+}
+
+#[derive(Clone)]
+enum Command {
+    Tab(usize),
+    Toggle(usize),
+    Language(String),
+    Manual(String),
+    Theme(Option<bool>),
+    Accent(&'static str),
+    Font,
+    Radius,
+    AddWord,
+    DropWord(usize),
+    Choose(String),
+    UseLayout(String),
+    Pick(usize),
+    Edit(Change),
+    Example(&'static str),
+    Clear,
+    Include,
+    Export,
+    Import,
+    Install,
+}
+impl Desktop {
+    fn preference_action(
+        &mut self,
+        action: &Command,
+        cx: &mut Context<Self>,
+    ) -> io::Result<String> {
+        let confirmed = std::mem::take(&mut self.prefs.confirm);
+        let mut next = self.config.clone();
+        let mut language = None;
+        let paste = || {
+            cx.read_from_clipboard()
+                .and_then(|c| c.text())
+                .ok_or_else(|| invalid("Copy text first"))
+        };
+        let mut index = self.prefs.index;
+        match action {
+            Command::Tab(tab) => {
+                self.prefs.tab = *tab;
+                return Ok(String::new());
+            }
+            Command::Toggle(n) => {
+                let flag = match n {
+                    0 => &mut next.show_functions,
+                    1 => &mut next.show_suggestions,
+                    2 => &mut next.hide_when_attached,
+                    3 => &mut next.pinned,
+                    4 => &mut next.voice_enabled,
+                    5 => &mut next.shortcuts_enabled,
+                    6 => &mut next.clipboard_enabled,
+                    _ => &mut next.theme.contrast,
+                };
+                *flag = !*flag;
+            }
+            Command::Language(id) => {
+                next.primary_language(id)?;
+                language = Some(id == "ko");
+            }
+            Command::Manual(name) => {
+                if !self.session.active() || self.session.restricted() {
+                    return Err(invalid("Select a non-sensitive text field first"));
+                }
+                self.session
+                    .select_profile((!name.is_empty()).then_some(name.as_str()));
+                self.keyboard.function_keys = self.session.profile().functions.clone();
+                self.sync_layout();
+                self.settings = false;
+                return Ok(format!(
+                    "Profile: {}",
+                    if name.is_empty() { "Automatic" } else { name }
+                ));
+            }
+            Command::Theme(value) => next.theme.dark = *value,
+            Command::Accent(value) => next.theme.accent = (*value).into(),
+            Command::Font => {
+                next.theme.font_size = if next.theme.font_size >= 28 {
+                    14
+                } else {
+                    next.theme.font_size + 2
+                }
+            }
+            Command::Radius => {
+                next.theme.radius = if next.theme.radius >= 20 {
+                    0
+                } else {
+                    next.theme.radius + 4
+                }
+            }
+            Command::AddWord => next.add_word(&paste()?)?,
+            Command::DropWord(i) => {
+                if *i >= next.dictionary.len() {
+                    return Err(invalid("Word unavailable"));
+                }
+                next.dictionary.remove(*i);
+            }
+            Command::Choose(name) => {
+                self.prefs.layout = name.clone();
+                self.prefs.index = 0;
+                self.prefs.sample.clear();
+                return Ok(String::new());
+            }
+            Command::UseLayout(name) => {
+                if name != "default" && !next.layouts.contains_key(name) {
+                    return Err(invalid("Add a key before activating this layout"));
+                }
+                next.profiles.entry("default".into()).or_default().layout = name.clone();
+            }
+            Command::Pick(i) => {
+                self.prefs.index = *i;
+                return Ok(String::new());
+            }
+            Command::Edit(change) => {
+                let text = match change {
+                    Change::Append | Change::Tap | Change::Hold | Change::Flick => Some(paste()?),
+                    _ => None,
+                };
+                self.prefs.edit_key(&mut next, *change, text.as_deref())?;
+                std::mem::swap(&mut self.prefs.index, &mut index);
+            }
+            Command::Example(action) => {
+                let value = next
+                    .preview_key(self.prefs.name(), self.prefs.index, action)
+                    .ok_or_else(|| invalid("No output assigned"))?;
+                if self.prefs.sample.len() + value.len() > 160 {
+                    self.prefs.sample.clear();
+                }
+                self.prefs.sample.push_str(value);
+                return Ok(String::new());
+            }
+            Command::Clear => {
+                self.prefs.sample.clear();
+                return Ok(String::new());
+            }
+            Command::Include => {
+                self.prefs.include_dictionary = !self.prefs.include_dictionary;
+                return Ok(String::new());
+            }
+            Command::Export | Command::Import | Command::Install => {
+                if self.preview {
+                    return Err(invalid("File operations disabled in preview"));
+                }
+                let path = Settings::backup_path()?;
+                if confirmed != Some(std::mem::discriminant(action)) {
+                    self.prefs.confirm = Some(std::mem::discriminant(action));
+                    return Ok("Select the same file action again to confirm".into());
+                }
+                if matches!(action, Command::Export) {
+                    self.config
+                        .export_file(&path, self.prefs.include_dictionary)?;
+                    return Ok("Backup saved".into());
+                }
+                if matches!(action, Command::Import) {
+                    next.import_file(&path, self.prefs.include_dictionary)?;
+                } else {
+                    next.install_extension(&paste()?)?;
+                }
+                index = 0;
+            }
+        }
+        if !self.preview {
+            next.save()?;
+        }
+        self.config = next;
+        self.prefs.index = index;
+        self.apply();
+        if let Some(ko) = language.filter(|_| self.session.active() && !self.session.restricted()) {
+            let e = self.session.set_korean(ko);
+            self.edit(e).map_err(io::Error::other)?;
+        }
+        Ok(if self.preview {
+            "Preview only"
+        } else {
+            "Saved"
+        }
+        .into())
+    }
+
+    pub(super) fn preferences(
+        &mut self,
+        dark: bool,
+        accent: u32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let c = &self.config;
+        let p = &self.prefs;
+        let mut count = 4000;
+        let mut button = |label: String, selected: bool, command: Command| {
+            count += 1;
+            keycap(count, label, selected, dark, accent)
+                .h(px(44.))
+                .px_3()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.status = s
+                        .preference_action(&command, cx)
+                        .unwrap_or_else(|e| e.to_string());
+                    cx.notify();
+                }))
+        };
+        let row = || {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .flex_shrink_0()
+                .items_center()
+        };
+        let mut tabs = row();
+        for (i, label) in [
+            "Quick",
+            "Input",
+            "Layout",
+            "Dictionary",
+            "Theme",
+            "Privacy",
+            "Backup",
+        ]
+        .iter()
+        .enumerate()
+        {
+            tabs = tabs.child(button((*label).into(), p.tab == i, Command::Tab(i)));
+        }
+        let mut panel = div()
+            .id(("pref-page", p.tab))
+            .flex_1()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_2();
+        match p.tab {
+            0 | 5 => {
+                let mut toggles = row();
+                for (i, (label, on)) in [
+                    ("Function row", c.show_functions),
+                    ("Suggestions", c.show_suggestions),
+                    ("Hide when physical keyboard attached", c.hide_when_attached),
+                    ("Pin keyboard", c.pinned),
+                    ("Voice", c.voice_enabled),
+                    ("Voice shortcuts", c.shortcuts_enabled),
+                    ("Clipboard history", c.clipboard_enabled),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if (p.tab == 0) == (i < 4) {
+                        toggles = toggles.child(button(
+                            format!("{}   {label}", if on { "✓ ON" } else { "○ OFF" }),
+                            on,
+                            Command::Toggle(i),
+                        ));
+                    }
+                }
+                panel = panel.child(toggles);
+                if p.tab == 0 {
+                    if self.session.active() && !self.session.restricted() {
+                        let mut profiles = row().child(button(
+                            "Automatic".into(),
+                            false,
+                            Command::Manual(String::new()),
+                        ));
+                        for name in c.profiles.keys() {
+                            profiles = profiles.child(button(
+                                name.clone(),
+                                false,
+                                Command::Manual(name.clone()),
+                            ));
+                        }
+                        panel = panel.child("Switch current profile").child(profiles);
+                    } else {
+                        panel = panel
+                            .child("Profile switching requires an active, non-sensitive field.");
+                    }
+                } else {
+                    panel = panel.child(format!(
+                        "History expiry: {} seconds. Voice requires a configured model.",
+                        c.clipboard_ttl_seconds
+                    ));
+                }
+            }
+            1 => {
+                let mut choices = row();
+                for id in &c.languages {
+                    if matches!(id.as_str(), "ko" | "en") {
+                        choices = choices.child(button(
+                            id.to_uppercase(),
+                            c.languages.first() == Some(id),
+                            Command::Language(id.clone()),
+                        ));
+                    }
+                }
+                let selected = &c.profile("", "", None).layout;
+                let mut layouts = row().child(button(
+                    "Standard".into(),
+                    selected == "default",
+                    Command::UseLayout("default".into()),
+                ));
+                for name in c.layouts.keys().filter(|n| n.as_str() != "default") {
+                    layouts = layouts.child(button(
+                        name.clone(),
+                        selected == name,
+                        Command::UseLayout(name.clone()),
+                    ));
+                }
+                panel = panel
+                    .child("Primary language")
+                    .child(choices)
+                    .child("Default profile layout")
+                    .child(layouts);
+            }
+            2 => {
+                let mut choose = row();
+                for name in std::iter::once("custom").chain(
+                    c.layouts
+                        .keys()
+                        .map(String::as_str)
+                        .filter(|n| *n != "custom"),
+                ) {
+                    choose = choose.child(button(
+                        name.into(),
+                        p.name() == name,
+                        Command::Choose(name.into()),
+                    ));
+                }
+                panel = panel
+                    .child(choose)
+                    .child("Copy text, then add a key. Choose the layout under Input to use it.");
+                let mut grid = row();
+                if let Some(keys) = c.layouts.get(p.name()) {
+                    for (i, k) in keys.iter().enumerate() {
+                        grid = grid.child(
+                            button(k.tap.clone(), i == p.index, Command::Pick(i))
+                                .w(px(f32::from(k.width).max(44.)))
+                                .h(px(f32::from(k.height).max(44.)))
+                                .mr(px(f32::from(k.gap))),
+                        );
+                    }
+                }
+                panel = panel.child(grid);
+                let mut controls = row().child(button(
+                    "+ Paste key".into(),
+                    false,
+                    Command::Edit(Change::Append),
+                ));
+                if let Some(k) = c.layouts.get(p.name()).and_then(|keys| keys.get(p.index)) {
+                    for (label, change) in [
+                        ("←", Change::MoveLeft),
+                        ("→", Change::MoveRight),
+                        ("Remove", Change::Remove),
+                        ("Paste tap", Change::Tap),
+                        ("Paste hold", Change::Hold),
+                        ("Paste flick", Change::Flick),
+                    ] {
+                        controls =
+                            controls.child(button(label.into(), false, Command::Edit(change)));
+                    }
+                    for (label, change) in [
+                        (format!("Width {}", k.width), Change::Width),
+                        (format!("Height {}", k.height), Change::Height),
+                        (format!("Gap {}", k.gap), Change::Gap),
+                        (format!("Row {}", k.row + 1), Change::Row),
+                        (format!("Layer {}", k.layer), Change::Layer),
+                    ] {
+                        controls = controls.child(button(label, false, Command::Edit(change)));
+                    }
+                }
+                panel = panel
+                    .child(controls)
+                    .child(
+                        row()
+                            .child(button("Try tap".into(), false, Command::Example("tap")))
+                            .child(button("Try hold".into(), false, Command::Example("hold")))
+                            .child(button("Try flick".into(), false, Command::Example("flick")))
+                            .child(button("Clear".into(), false, Command::Clear)),
+                    )
+                    .child(format!("Preview: {}", p.sample));
+            }
+            3 => {
+                panel = panel.child(
+                    row()
+                        .child(button("Add copied word".into(), false, Command::AddWord))
+                        .child(format!("{} personal words", c.dictionary.len())),
+                );
+                let mut words = row();
+                for (i, word) in c.dictionary.iter().enumerate().rev().take(100) {
+                    words = words.child(button(format!("{word}  ×"), false, Command::DropWord(i)));
+                }
+                panel = panel.child(words);
+            }
+            4 => {
+                let mut modes = row();
+                for (name, mode) in [
+                    ("System", None),
+                    ("Light", Some(false)),
+                    ("Dark", Some(true)),
+                ] {
+                    modes = modes.child(button(
+                        name.into(),
+                        c.theme.dark == mode,
+                        Command::Theme(mode),
+                    ));
+                }
+                let mut colors = row();
+                for (label, value) in [
+                    ("Violet", "#5645d4"),
+                    ("Blue", "#0075de"),
+                    ("Berry", "#a02e6d"),
+                    ("Teal", "#196d65"),
+                ] {
+                    colors = colors.child(button(
+                        label.into(),
+                        c.theme.accent == value,
+                        Command::Accent(value),
+                    ));
+                }
+                panel = panel
+                    .child("Appearance")
+                    .child(modes)
+                    .child("Accent")
+                    .child(colors)
+                    .child(
+                        row()
+                            .child(button(
+                                format!("Text {} px", c.theme.font_size),
+                                false,
+                                Command::Font,
+                            ))
+                            .child(button(
+                                format!("Radius {} px", c.theme.radius),
+                                false,
+                                Command::Radius,
+                            ))
+                            .child(button(
+                                format!("High contrast: {}", c.theme.contrast),
+                                c.theme.contrast,
+                                Command::Toggle(7),
+                            )),
+                    );
+            }
+            _ => {
+                panel = panel
+                    .child("Export replaces the backup. Restore replaces current settings.")
+                    .child(
+                        Settings::backup_path()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|e| e.to_string()),
+                    )
+                    .child(
+                        row()
+                            .child(button(
+                                format!(
+                                    "Personal dictionary: {}",
+                                    if p.include_dictionary { "ON" } else { "OFF" }
+                                ),
+                                p.include_dictionary,
+                                Command::Include,
+                            ))
+                            .child(button("Export".into(), false, Command::Export))
+                            .child(button("Restore".into(), false, Command::Import)),
+                    )
+                    .child(row().child(button(
+                        "Install copied JSON extension".into(),
+                        false,
+                        Command::Install,
+                    )));
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(tabs)
+            .child(panel)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Change, Prefs, Settings};
+    #[test]
+    fn editor_enforces_selection() {
+        let mut c = Settings::default();
+        let mut prefs = Prefs::default();
+        assert!(prefs.edit_key(&mut c, Change::MoveRight, None).is_err());
+        prefs.edit_key(&mut c, Change::Append, Some("a")).unwrap();
+        prefs.edit_key(&mut c, Change::Append, Some("z")).unwrap();
+        prefs.edit_key(&mut c, Change::MoveLeft, None).unwrap();
+        assert_eq!(c.preview_key("custom", 0, "tap"), Some("z"));
+        prefs.edit_key(&mut c, Change::Remove, None).unwrap();
+        assert_eq!(c.preview_key("custom", 0, "tap"), Some("a"));
+    }
+}

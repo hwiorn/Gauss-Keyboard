@@ -13,6 +13,7 @@ struct Focus<T> {
     serial: u32,
     generation: u64,
     sensitive: bool,
+    before_cursor: Option<String>,
 }
 impl<T> Default for Focus<T> {
     fn default() -> Self {
@@ -21,6 +22,7 @@ impl<T> Default for Focus<T> {
             serial: 0,
             generation: 0,
             sensitive: true,
+            before_cursor: None,
         }
     }
 }
@@ -29,17 +31,20 @@ impl<T: PartialEq> Focus<T> {
         self.current = Some(id);
         self.serial = 0;
         self.sensitive = true;
+        self.before_cursor = None;
         self.generation = self.generation.wrapping_add(1);
     }
     fn deactivate(&mut self, id: T) {
         if self.current.as_ref() == Some(&id) {
             self.current = None;
             self.sensitive = true;
+            self.before_cursor = None;
             self.generation = self.generation.wrapping_add(1);
         }
     }
     fn reset(&mut self, id: T) {
         if self.current.as_ref() == Some(&id) {
+            self.before_cursor = None;
             self.generation = self.generation.wrapping_add(1);
         }
     }
@@ -52,7 +57,11 @@ impl<T: PartialEq> Focus<T> {
         if self.current.as_ref() == Some(&id) {
             // text-input-v1: exclude hidden/sensitive hints, password (8), and unknown values.
             const PUBLIC_HINTS: u32 = 0x3f | 0x100 | 0x200;
-            self.sensitive = hint & !PUBLIC_HINTS != 0 || !matches!(purpose, 0..=7 | 9..=12);
+            let sensitive = hint & !PUBLIC_HINTS != 0 || !matches!(purpose, 0..=7 | 9..=12);
+            if self.sensitive != sensitive {
+                self.reset(id);
+                self.sensitive = sensitive;
+            }
         }
     }
     fn target(&self, expected: u64) -> Result<(&T, u32), String> {
@@ -135,6 +144,17 @@ impl Dispatch<Context, ()> for State {
         match event {
             ctx::Event::CommitState { serial } => state.focus.serial(id.clone(), serial),
             ctx::Event::Reset => state.focus.reset(id.clone()),
+            ctx::Event::SurroundingText {
+                text,
+                cursor,
+                anchor,
+            } if state.focus.current.as_ref() == Some(id) => {
+                state.focus.before_cursor = if !state.focus.sensitive && cursor == anchor {
+                    text.get(..cursor as usize).map(str::to_owned)
+                } else {
+                    None
+                };
+            }
             ctx::Event::ContentType { hint, purpose } => {
                 state.focus.content(id.clone(), hint, purpose)
             }
@@ -151,6 +171,9 @@ pub struct Backend {
 impl Backend {
     pub fn connect() -> Result<Self, String> {
         let conn = Connection::connect_to_env().map_err(|e| format!("Wayland connection: {e}"))?;
+        Self::from_connection(conn)
+    }
+    pub fn from_connection(conn: Connection) -> Result<Self, String> {
         let mut queue = conn.new_event_queue();
         let _registry = conn.display().get_registry(&queue.handle(), ());
         let mut state = State::default();
@@ -180,6 +203,15 @@ impl Backend {
         self.state.focus.generation
     }
     pub fn poll(&mut self) -> Result<(), String> {
+        self.read_events().inspect_err(|_| self.invalidate())?;
+        self.flush()
+    }
+    fn invalidate(&mut self) {
+        if let Some(id) = self.state.focus.current.clone() {
+            self.state.focus.deactivate(id);
+        }
+    }
+    fn read_events(&mut self) -> Result<(), String> {
         if let Some(read) = self.conn.prepare_read() {
             match read.read() {
                 Ok(_) => {}
@@ -193,10 +225,13 @@ impl Backend {
         if self.state.method.is_none() {
             return Err("Wayland input method removed".into());
         }
-        self.flush()
+        Ok(())
     }
-    fn flush(&self) -> Result<(), String> {
-        self.conn.flush().map_err(|e| format!("Wayland flush: {e}"))
+    fn flush(&mut self) -> Result<(), String> {
+        self.conn
+            .flush()
+            .inspect_err(|_| self.invalidate())
+            .map_err(|e| format!("Wayland flush: {e}"))
     }
     fn target(&mut self) -> Result<(&Context, u32), String> {
         let generation = self.generation();
@@ -214,8 +249,60 @@ impl Backend {
         check_text(text)?;
         let (ctx, serial) = self.target()?;
         ctx.commit_string(serial, text.into());
+        self.state.focus.before_cursor = None;
         self.flush()
     }
+    /// Asynchronous output must retain the original non-private input context.
+    pub fn commit_for(&mut self, generation: u64, text: &str) -> Result<(), String> {
+        check_text(text)?;
+        self.poll()?;
+        let focus = &self.state.focus;
+        let (ctx, serial) = focus.target(generation)?;
+        if focus.sensitive {
+            return Err("Private Wayland input context".into());
+        }
+        ctx.commit_string(serial, text.into());
+        self.state.focus.before_cursor = None;
+        self.flush()
+    }
+
+    /// Preview a whitespace-delimited suffix without losing trailing spaces.
+    pub fn word_before(&self, count: usize) -> Option<&str> {
+        let before = self.state.focus.before_cursor.as_deref()?;
+        let mut prefix = before;
+        for _ in 0..count {
+            let end = prefix.trim_end();
+            if end.is_empty() {
+                return None;
+            }
+            prefix = end.trim_end_matches(|c: char| !c.is_whitespace());
+        }
+        (count != 0).then(|| &before[prefix.len()..])
+    }
+
+    pub fn delete_before(&mut self, expected: &str) -> Result<(), String> {
+        check_text(expected)?;
+        let generation = self.generation();
+        self.poll()?;
+        let focus = &self.state.focus;
+        let (ctx, serial) = focus.target(generation)?;
+        if expected.is_empty()
+            || focus.sensitive
+            || !focus
+                .before_cursor
+                .as_ref()
+                .is_some_and(|s| s.ends_with(expected))
+        {
+            return Err("No matching editable Wayland surrounding text".into());
+        }
+        // v1 applies the byte-range deletion together with the following commit.
+        let bytes = expected.len() as u32;
+        ctx.delete_surrounding_text(-(bytes as i32), bytes);
+        ctx.commit_string(serial, String::new());
+        self.state.focus.before_cursor = None;
+        self.flush()
+    }
+
     pub fn key(&mut self, evdev_key: u32) -> Result<(), String> {
         self.send_symbol(key_sym(evdev_key).ok_or("Unsupported key")?, 0)
     }
@@ -228,6 +315,7 @@ impl Backend {
         let (ctx, serial) = self.target()?;
         ctx.keysym(serial, time, sym, 1, mods);
         ctx.keysym(serial, time, sym, 0, mods);
+        self.state.focus.before_cursor = None;
         self.flush()
     }
 }

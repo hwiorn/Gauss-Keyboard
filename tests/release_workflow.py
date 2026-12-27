@@ -17,6 +17,8 @@ class ReleaseWorkflow(unittest.TestCase):
         gate = self.jobs["build"]["steps"][1]["run"]
         for event, ref, version, ok in [
             ("workflow_dispatch", "main", "0.1.0", True),
+            ("push", "v1.01.0", "1.01.0", False),
+            ("push", "v1.0.0+local", "1.0.0+local", False),
             ("push", "v0.1.0", "0.1.0", False),
             ("push", "v1.0.0-rc1", "1.0.0-rc1", False),
             ("push", "v2.3.4", "2.3.5", False),
@@ -38,7 +40,18 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertIn("packaging/build.sh", commands)
         self.assertIn("tests/packaging.py", commands)
         self.assertIn("rpm", commands)
+        self.assertIn("GAUSS_REQUIRE_GUI", commands)
+        self.assertIn("desktop-file-validate", commands)
+        self.assertIn("rpm -qpR", commands)
         self.assertIn("*.deb", self.jobs["draft"]["steps"][-1]["run"])
+
+    def test_optional_tools(self):
+        commands = "\n".join(s.get("run", "") for s in self.jobs["build"]["steps"])
+        self.assertIn("for tool in gauss-vad gauss-asr", commands)
+        self.assertIn("cargo test --offline --locked", commands)
+        self.assertIn("THIRD_PARTY_NOTICES", commands)
+        self.assertNotIn("safetensors", commands)
+        self.assertIn("gauss-asr", self.jobs["draft"]["steps"][-1]["run"])
 
     def test_native_runners_and_permissions(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})

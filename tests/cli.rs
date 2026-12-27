@@ -4,6 +4,10 @@ fn headless(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_gauss-keyboard"))
         .args(args)
         .env_remove("WAYLAND_SOCKET")
+        .env(
+            "XDG_CONFIG_HOME",
+            format!("/tmp/gauss-headless-{}", std::process::id()),
+        )
         .env("WAYLAND_DISPLAY", "/dev/null/gauss-test")
         .output()
         .expect("run gauss-keyboard")
@@ -67,6 +71,12 @@ fn help_lists_complete_entrypoints() {
     let result = headless(&["--help"]);
     assert!(result.status.success());
     let usage = String::from_utf8(result.stdout).unwrap();
+    assert!(usage.lines().any(|line| line
+        == if cfg!(feature = "gui") {
+            "gui: enabled"
+        } else {
+            "gui: disabled"
+        }));
     for flag in [
         "--keyboard",
         "--preview",
@@ -175,4 +185,83 @@ fn type_respects_profile_and_redacts_invalid_settings() {
     assert_eq!(bad.status.code(), Some(1));
     assert!(bad.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&bad.stderr).contains("private-key-do-not-log"));
+}
+
+#[test]
+fn explicit_profile_scopes_layout_dictionary_and_pack() {
+    let base = std::env::temp_dir().join(format!("gauss-cli-profile-{}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    std::fs::create_dir(base.join("gauss")).unwrap();
+    let path = base.join("gauss/settings.json");
+    let pack = base.join("french.json");
+    std::fs::write(&path,r#"{"profiles":{"notes":{"layout":"naratgul","dictionary":["projectneedle"]},"work":{"dictionary":["projectprivate"]}}}"#).unwrap();
+    std::fs::write(&pack, r#"{"language":"fr","words":{"bonjour":90}}"#).unwrap();
+    let query = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_gauss-keyboard"))
+            .args(args)
+            .env("XDG_CONFIG_HOME", &base)
+            .output()
+            .unwrap()
+    };
+    let word = query(&["--profile", "notes", "--suggest", "project"]);
+    let text = query(&["--profile", "notes", "--type", "8*32104"]);
+    let fr = query(&[
+        "--profile",
+        "notes",
+        "--pack",
+        pack.to_str().unwrap(),
+        "--suggest",
+        "bonj",
+    ]);
+    let bad = query(&["--profile", "private-identifier", "--type", "secret"]);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(pack).unwrap();
+    std::fs::remove_dir(base.join("gauss")).unwrap();
+    std::fs::remove_dir(base).unwrap();
+    let words = String::from_utf8(word.stdout).unwrap();
+    assert!(words.contains("projectneedle"));
+    assert!(!words.contains("projectprivate"));
+    assert_eq!(text.stdout, "한글\n".as_bytes());
+    assert!(String::from_utf8_lossy(&fr.stdout).contains("bonjour"));
+    assert!(!bad.status.success() && bad.stdout.is_empty());
+    let message = String::from_utf8(bad.stderr).unwrap();
+    assert!(!message.contains("private-identifier") && !message.contains("secret"));
+}
+
+#[test]
+fn voice_status_without_model_never_captures_audio() {
+    let base = std::env::temp_dir().join(format!("gauss-cli-voice-{}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_gauss-keyboard"))
+        .args(["--voice", "status"])
+        .env("XDG_CONFIG_HOME", &base)
+        .env("XDG_DATA_HOME", &base)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(base).unwrap();
+    assert!(result.status.success());
+    assert!(String::from_utf8_lossy(&result.stdout).contains("needs-model"));
+}
+
+#[cfg(feature = "gui")]
+#[test]
+fn gui_without_display_exits_cleanly() {
+    for mode in ["--keyboard", "--settings", "--preview"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_gauss-keyboard"))
+            .arg(mode)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("panicked"));
+    }
+}
+
+#[test]
+fn coding_profile_keeps_identifiers_literal() {
+    let result = headless(&["--profile", "terminal", "--type", "let keyName = 7;"]);
+    assert_eq!(result.stdout, b"let keyName = 7;\n");
 }

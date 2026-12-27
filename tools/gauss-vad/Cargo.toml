@@ -1,0 +1,9 @@
+[package]
+name = "gauss-vad"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+rustvani-vad = "=0.1.0"

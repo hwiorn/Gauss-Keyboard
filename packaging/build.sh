@@ -10,22 +10,39 @@ case "$arch" in
     aarch64) debarch=arm64 ;;
     *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
 esac
-binary=target/release/gauss-keyboard
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+binary="$stage/gauss-keyboard"
+cp "${GAUSS_BINARY:-target/release/gauss-keyboard}" "$binary"
+help=$("$binary" --help)
+gui=0
+if grep -Fxq 'gui: enabled' <<< "$help"; then gui=1; fi
+if [[ "${GAUSS_REQUIRE_GUI:-0}" == 1 && "$gui" != 1 ]]; then
+    echo "Release requires a GUI-enabled binary" >&2
+    exit 1
+fi
+desktop=io.github.hwiorn.GaussKeyboard.desktop
 version=$("$binary" --version)
 version=${version#gauss-keyboard }
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected numeric executable version" >&2; exit 1; }
-stage=$(mktemp -d)
-trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$out"
 name=gauss-keyboard-linux-$arch
-tar -czf "$out/$name.tar.gz" LICENSE -C scripts install.sh uninstall.sh -C ../target/release gauss-keyboard
+mkdir "$stage/portable"
+cp "$binary" "$stage/portable/gauss-keyboard"
+cp LICENSE packaging/THIRD_PARTY_NOTICES scripts/install.sh scripts/uninstall.sh "packaging/$desktop" "$stage/portable/"
+tar -czf "$out/$name.tar.gz" -C "$stage/portable" .
 deb="$stage/deb"
 install -Dm755 "$binary" "$deb/usr/bin/gauss-keyboard"
 install -Dm644 LICENSE "$deb/usr/share/doc/gauss-keyboard/copyright"
+cat packaging/THIRD_PARTY_NOTICES >> "$deb/usr/share/doc/gauss-keyboard/copyright"
 mkdir -p "$deb/DEBIAN" "$stage/debian"
 touch "$stage/debian/control"
 depends=$(cd "$stage" && dpkg-shlibdeps -O -e"$deb/usr/bin/gauss-keyboard" | sed -n 's/^shlibs:Depends=//p')
 [[ -n "$depends" ]] || { echo "Missing ELF dependencies" >&2; exit 1; }
+if [[ "$gui" == 1 ]]; then
+    install -Dm644 "packaging/$desktop" "$deb/usr/share/applications/$desktop"
+    depends+=", libwayland-client0, libvulkan1, libegl1"
+fi
 cat > "$deb/DEBIAN/control" <<EOF
 Package: gauss-keyboard
 Version: $version
@@ -40,8 +57,9 @@ dpkg-deb --root-owner-group --build "$deb" "$out/$name.deb"
 artifacts=("$name.tar.gz" "$name.deb")
 if [[ "$formats" == all ]]; then
     mkdir -p "$stage/SOURCES"
-    cp "$binary" LICENSE "$stage/SOURCES/"
-    rpmbuild -bb --define "_topdir $stage" --define "gauss_version $version" packaging/gauss.spec
+    cp "$binary" "$stage/SOURCES/gauss-keyboard"
+    cp LICENSE packaging/THIRD_PARTY_NOTICES "packaging/$desktop" "$stage/SOURCES/"
+    rpmbuild -bb --define "gauss_gui $gui" --define "_topdir $stage" --define "gauss_version $version" packaging/gauss.spec
     cp "$stage/RPMS/$arch/gauss-keyboard-$version-1.$arch.rpm" "$out/$name.rpm"
     artifacts+=("$name.rpm")
 fi

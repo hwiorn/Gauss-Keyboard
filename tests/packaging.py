@@ -12,19 +12,43 @@ class Packaging(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.exe = self.root / ".local/bin/gauss-keyboard"
-        self.source = Path("target/release/gauss-keyboard").resolve()
+        self.source = Path(os.environ.get("GAUSS_BINARY", "target/release/gauss-keyboard")).resolve()
+        self.desktop = self.root / ".local/share/applications/io.github.hwiorn.GaussKeyboard.desktop"
+        self.gui = "gui: enabled" in subprocess.check_output([self.source, "--help"], text=True).splitlines()
 
     def call(self, name, ok=True):
-        result = subprocess.run(["scripts/" + name + ".sh"], env=dict(os.environ, HOME=self.tmp.name),
+        result = subprocess.run(["scripts/" + name + ".sh"], env=dict(os.environ, HOME=self.tmp.name, GAUSS_BINARY=str(self.source)),
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
 
     def test_roundtrip(self):
         self.call("install")
         self.assertEqual(self.exe.read_bytes(), self.source.read_bytes())
+        notice = self.exe.resolve().parent / "THIRD_PARTY_NOTICES"
+        self.assertIn("2024-2026 from104", notice.read_text())
+        self.assertEqual(self.desktop.is_file(), self.gui)
         self.call("install", False)
         self.call("uninstall")
         self.assertFalse(self.exe.is_symlink() or self.exe.exists())
+
+    def test_desktop_collision_and_cleanup(self):
+        self.source = self.root / "fixture"
+        self.source.write_text('#!/bin/sh\necho "gui: enabled"\n')
+        self.source.chmod(0o755)
+        self.desktop.parent.mkdir(parents=True)
+        self.desktop.write_text("mine")
+        self.call("install", False)
+        self.assertEqual(self.desktop.read_text(), "mine")
+        self.desktop.unlink()
+        self.call("install")
+        text = self.desktop.read_text()
+        self.assertIn("X-KDE-Wayland-VirtualKeyboard=true", text)
+        self.assertIn(f'Exec="{self.exe}" --keyboard', text)
+        self.desktop.write_text("changed")
+        self.call("uninstall", False)
+        self.desktop.write_text(text)
+        self.call("uninstall")
+        self.assertFalse(self.desktop.exists())
 
     def test_foreign_files_are_preserved(self):
         self.exe.parent.mkdir(parents=True)
@@ -62,11 +86,12 @@ class Packaging(unittest.TestCase):
                 subprocess.run(["bash", "-n", self.root / path], check=True)
 
     def test_deb_and_archive(self):
-        subprocess.run(["packaging/build.sh", self.tmp.name, "deb"], check=True)
+        subprocess.run(["packaging/build.sh", self.tmp.name, "deb"], check=True, env=dict(os.environ, GAUSS_BINARY=str(self.source)))
         deb, = self.root.glob("*.deb")
         subprocess.run(["dpkg-deb", "-x", deb, self.root], check=True)
         self.assertEqual((self.root / "usr/bin/gauss-keyboard").read_bytes(), self.source.read_bytes())
-        self.assertTrue((self.root / "usr/share/doc/gauss-keyboard/copyright").is_file())
+        self.assertIn("2024-2026 from104", (self.root / "usr/share/doc/gauss-keyboard/copyright").read_text())
+        self.assertEqual((self.root / "usr/share/applications" / self.desktop.name).exists(), self.gui)
         archive, = self.root.glob("*.tar.gz")
         subprocess.run(["tar", "-xzf", archive, "-C", self.root], check=True)
         self.assertEqual((self.root / "gauss-keyboard").read_bytes(), self.source.read_bytes())

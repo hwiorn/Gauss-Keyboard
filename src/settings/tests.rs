@@ -150,3 +150,24 @@ fn partial_backup_preserves_destination_dictionary_and_excludes_clips() {
     assert!(!destination.layouts.contains_key("test"));
     assert!(destination.remove_key("test", 0).is_err());
 }
+#[test]
+fn editor_changes_data_and_backup_never_enables_new_permissions() {
+    let mut s = Settings::default();
+    s.primary_language("en").unwrap();
+    assert_eq!(s.languages, ["en", "ko"]);
+    assert!(s.add_word("  Gauss ").is_ok());
+    assert!(s.add_word("Gauss").is_err());
+    assert!(s.add_word("multiple\nentries").is_err());
+    s.clipboard_enabled = true;
+    s.profiles.get_mut("terminal").unwrap().cloud = true;
+    let path = std::env::temp_dir().join(format!("gauss-export-{}.json", std::process::id()));
+    s.export_file(&path, false).unwrap();
+    let mut dst = Settings::default();
+    dst.import_file(&path, false).unwrap();
+    assert!(!dst.clipboard_enabled);
+    assert!(!dst.profiles["terminal"].cloud);
+    assert!(dst.dictionary.is_empty());
+    assert_eq!(dst.languages[0], "en");
+    fs::remove_file(&path).unwrap();
+    assert!(dst.import_file(&path, false).is_err());
+}

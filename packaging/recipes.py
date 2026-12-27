@@ -23,7 +23,7 @@ pkgdesc='Gauss Keyboard for Linux'
 arch=('x86_64' 'aarch64')
 url='{homepage}'
 license=('MIT')
-depends=('libxkbcommon-x11' 'wayland' 'fontconfig' 'libx11' 'libxcb' 'vulkan-icd-loader')
+depends=('libxkbcommon-x11' 'wayland' 'fontconfig' 'libx11' 'libxcb' 'vulkan-icd-loader' 'libglvnd')
 """
     src = "pkgname=gauss-keyboard\n" + common + f"""makedepends=('cargo' 'clang' 'pkgconf')
 source=('{base}/{source}')
@@ -34,7 +34,9 @@ build() {{
 }}
 package() {{
     cd "gauss-keyboard-$pkgver"
+    install -Dm644 packaging/io.github.hwiorn.GaussKeyboard.desktop "$pkgdir/usr/share/applications/io.github.hwiorn.GaussKeyboard.desktop"
     install -Dm755 target/release/gauss-keyboard "$pkgdir/usr/bin/gauss-keyboard"
+    install -Dm644 packaging/THIRD_PARTY_NOTICES "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }}
 """
@@ -59,6 +61,8 @@ conflicts=('gauss-keyboard')
   end
 """
     binary += """package() {
+    install -Dm644 io.github.hwiorn.GaussKeyboard.desktop "$pkgdir/usr/share/applications/io.github.hwiorn.GaussKeyboard.desktop"
+    install -Dm644 THIRD_PARTY_NOTICES "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES"
     install -Dm755 gauss-keyboard "$pkgdir/usr/bin/gauss-keyboard"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
@@ -66,6 +70,7 @@ conflicts=('gauss-keyboard')
     formula += """
   def install
     bin.install "gauss-keyboard"
+    doc.install "THIRD_PARTY_NOTICES", "LICENSE"
   end
 
   test do

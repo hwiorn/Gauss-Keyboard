@@ -1,7 +1,7 @@
 //! Target-scoped input policy. An Edit is valid only for the focused field.
 use crate::{
-    hangul::Composer,
     language::LanguageEngine,
+    layouts::{Layout, LayoutComposer},
     settings::{Profile, Settings},
 };
 
@@ -37,8 +37,12 @@ pub struct Session {
     visible: bool,
     attached: bool,
     korean: bool,
-    composer: Composer,
+    composer: LayoutComposer,
+    layout: Layout,
+    typing: dispatch::Typing,
+    started: std::time::Instant,
     language: LanguageEngine,
+    writer: Option<personal::Writer>,
 }
 
 impl Default for Session {
@@ -50,6 +54,7 @@ impl Default for Session {
 impl Session {
     pub fn new(settings: Settings) -> Self {
         Self {
+            korean: settings.languages.first().is_some_and(|v| v == "ko"),
             settings,
             profile: Profile::default(),
             stamp: Stamp {
@@ -63,9 +68,12 @@ impl Session {
             locked: false,
             visible: false,
             attached: false,
-            korean: false,
-            composer: Composer::default(),
+            composer: LayoutComposer::new(Layout::Dubeolsik),
+            layout: Layout::Dubeolsik,
+            typing: dispatch::Typing::default(),
+            started: std::time::Instant::now(),
             language: LanguageEngine::default(),
+            writer: None,
         }
     }
 
@@ -78,12 +86,21 @@ impl Session {
             self.app = app.into();
             self.category = category.into();
             self.select_profile(None);
+            if self.profile.coding {
+                self.korean = false;
+            }
         }
     }
 
     pub fn select_profile(&mut self, manual: Option<&str>) {
         if !self.restricted() {
             self.profile = self.settings.profile(&self.app, &self.category, manual);
+            let layout = Layout::parse(&self.profile.layout).unwrap_or(Layout::Dubeolsik);
+            if self.layout != layout {
+                self.layout = layout;
+                self.composer = LayoutComposer::new(layout);
+            }
+            self.typing = dispatch::Typing::default();
             self.stamp.focus += 1;
         }
     }
@@ -91,7 +108,9 @@ impl Session {
     pub fn blur(&mut self) {
         self.target = None;
         self.sensitive = false;
-        self.composer = Composer::default();
+        self.layout = Layout::Dubeolsik;
+        self.composer = LayoutComposer::new(self.layout);
+        self.typing = dispatch::Typing::default();
         self.stamp.focus += 1;
         self.stamp.revision = 0;
         self.app.clear();
@@ -190,6 +209,9 @@ impl Session {
         self.korean
     }
     pub fn replace_settings(&mut self, settings: Settings) {
+        if self.settings.languages.first() != settings.languages.first() {
+            self.korean = settings.languages.first().is_some_and(|v| v == "ko");
+        }
         self.settings = settings;
         self.select_profile(None);
         self.set_attached(self.attached);
@@ -210,9 +232,10 @@ impl Session {
         if !self.active() || c.is_control() {
             return Edit::default();
         }
-        if self.korean && c.is_ascii_alphabetic() {
+        if self.korean && self.layout.accepts(c) {
             self.stamp.revision += 1;
-            self.composer.push(c);
+            self.composer
+                .push_at(c, self.started.elapsed().as_millis() as u64);
             Edit {
                 preedit: self.composer.text(),
                 ..Edit::default()
@@ -248,7 +271,7 @@ impl Session {
         }
         self.stamp.revision += 1;
         Edit {
-            commit: std::mem::take(&mut self.composer).text(),
+            commit: std::mem::replace(&mut self.composer, LayoutComposer::new(self.layout)).text(),
             ..Edit::default()
         }
     }
@@ -345,3 +368,9 @@ mod tests {
         assert_eq!(s.set_korean(false).commit, "가");
     }
 }
+
+#[cfg(test)]
+mod flow;
+
+mod dispatch;
+mod personal;

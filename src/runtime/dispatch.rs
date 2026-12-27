@@ -1,0 +1,270 @@
+use super::{Edit, Session};
+use crate::{backend::Backend, keyboard::Action};
+
+#[derive(Default)]
+pub(super) struct Typing {
+    latin: String,
+    glide: Vec<String>,
+    undo: Option<(String, String)>,
+}
+
+struct Field<'a> {
+    backend: Option<&'a mut Backend>,
+    sample: &'a mut String,
+    pending: &'a mut String,
+}
+
+impl Field<'_> {
+    fn apply(&mut self, edit: Edit) -> Result<(), String> {
+        if let Some(b) = &mut self.backend {
+            if !edit.commit.is_empty() {
+                b.commit(&edit.commit)?;
+            }
+            if edit.backspace {
+                b.key(14)?;
+            }
+            if !edit.preedit.is_empty() || (!self.pending.is_empty() && edit.commit.is_empty()) {
+                b.preedit(&edit.preedit)?;
+            }
+        } else {
+            if edit.backspace {
+                self.sample.pop();
+            }
+            self.sample.push_str(&edit.commit);
+        }
+        *self.pending = edit.preedit;
+        Ok(())
+    }
+
+    fn replace(&mut self, before: &str, after: String) -> Result<(), String> {
+        if !before.is_empty() {
+            if let Some(b) = &mut self.backend {
+                b.delete_before(before)?;
+            } else if self.sample.ends_with(before) {
+                self.sample.truncate(self.sample.len() - before.len());
+            } else {
+                return Err("Text changed before replacement".into());
+            }
+        }
+        self.apply(Edit {
+            commit: after,
+            ..Edit::default()
+        })
+    }
+
+    fn words(&self, count: usize) -> Option<&str> {
+        if let Some(b) = &self.backend {
+            return b.word_before(count);
+        }
+        let mut rest = self.sample.as_str();
+        for _ in 0..count {
+            let trimmed = rest.trim_end();
+            if trimmed.is_empty() {
+                return None;
+            }
+            rest = trimmed.trim_end_matches(|c: char| !c.is_whitespace());
+        }
+        self.sample.get(rest.len()..)
+    }
+}
+
+impl Session {
+    pub fn candidates(&self) -> Vec<String> {
+        if self.restricted() || !self.settings.show_suggestions || self.profile.coding {
+            return vec![];
+        }
+        if !self.typing.glide.is_empty() {
+            return self.typing.glide.clone();
+        }
+        let preedit = self.composer.text();
+        let input = if preedit.is_empty() {
+            &self.typing.latin
+        } else {
+            &preedit
+        };
+        if input.is_empty() {
+            return vec![];
+        }
+        let mut words = Vec::new();
+        for word in self
+            .profile
+            .dictionary
+            .iter()
+            .chain(&self.settings.dictionary)
+            .filter(|w| w.starts_with(input))
+            .cloned()
+            .chain(self.suggest(input))
+        {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+            if words.len() == 5 {
+                break;
+            }
+        }
+        words
+    }
+
+    pub fn dispatch(
+        &mut self,
+        action: Action,
+        mut backend: Option<&mut Backend>,
+        sample: &mut String,
+        pending: &mut String,
+    ) -> Result<String, String> {
+        if !self.active() {
+            return Err("Waiting for a focused text field".into());
+        }
+        if let Some(b) = backend.as_mut() {
+            b.poll()?;
+            if !b.active() || Some(b.generation()) != self.target || b.sensitive() != self.sensitive
+            {
+                self.blur();
+                pending.clear();
+                return Err("Input target changed".into());
+            }
+        }
+        let mut field = Field {
+            backend,
+            sample,
+            pending,
+        };
+        self.route(action, &mut field)
+    }
+
+    fn route(&mut self, action: Action, field: &mut Field<'_>) -> Result<String, String> {
+        use Action::*;
+        let ordinary = !self.restricted() && !self.profile.coding;
+        match action {
+            ShowLayouts => return Err("Layout picker is a desktop action".into()),
+            Text(text) => {
+                for c in text.chars() {
+                    self.typing.glide.clear();
+                    self.typing.undo = None;
+                    if ordinary && c.is_whitespace() && !self.typing.latin.is_empty() {
+                        let raw = std::mem::take(&mut self.typing.latin);
+                        if self.profile.autocorrect {
+                            if let Some(word) = self.language.correct(&raw) {
+                                let after = format!("{word}{c}");
+                                if field
+                                    .backend
+                                    .as_ref()
+                                    .is_none_or(|b| b.word_before(1) == Some(&raw))
+                                {
+                                    field.replace(&raw, after.clone())?;
+                                    self.typing.undo = Some((after, format!("{raw}{c}")));
+                                    self.stamp.revision += 1;
+                                    continue;
+                                }
+                            }
+                        }
+                        self.record(&raw, false);
+                    }
+                    let edit = self.push(c);
+                    field.apply(edit)?;
+                    if ordinary && !self.korean && c.is_alphabetic() {
+                        self.typing.latin.push(c);
+                    } else {
+                        self.typing.latin.clear();
+                    }
+                }
+            }
+            SwitchLanguage => {
+                self.typing = Typing::default();
+                field.apply(self.set_korean(!self.korean))?;
+            }
+            Key(k) if k == "Backspace" => {
+                if !self.typing.glide.is_empty() {
+                    if let Some((before, _)) = self.typing.undo.take() {
+                        field.replace(&before, String::new())?;
+                        self.stamp.revision += 1;
+                        return Ok(String::new());
+                    }
+                    self.typing.glide.clear();
+                    return Ok(String::new());
+                }
+                self.typing.undo = None;
+                self.typing.latin.pop();
+                field.apply(self.backspace())?;
+            }
+            Glide(keys) if ordinary => {
+                let choices = self.language.swipe(&keys);
+                let best = choices.first().ok_or("No glide candidates")?.clone();
+                field.apply(self.commit())?;
+                field.replace("", best.clone())?;
+                self.typing = Typing {
+                    glide: choices,
+                    undo: Some((best, String::new())),
+                    ..Typing::default()
+                };
+            }
+            SelectSuggestion(word) if ordinary => {
+                if !self.candidates().contains(&word) {
+                    return Err("Stale suggestion".into());
+                }
+                let old = if self.typing.glide.is_empty() {
+                    self.typing.latin.clone()
+                } else {
+                    self.typing
+                        .undo
+                        .as_ref()
+                        .map(|u| u.0.clone())
+                        .unwrap_or_default()
+                };
+                let prior = self.composer.text();
+                field.replace(&old, word.clone())?;
+                self.commit();
+                self.record(&word, false);
+                self.typing = Typing {
+                    undo: Some((word, old + &prior)),
+                    ..Typing::default()
+                };
+            }
+            PreviewDelete(n) | DeleteWords(n) if !self.restricted() => {
+                if n == 0 {
+                    return Ok(String::new());
+                }
+                if !field.pending.is_empty() {
+                    return Err("Finish composing first".into());
+                }
+                let before = field.words(n).ok_or("No surrounding word")?.to_owned();
+                if matches!(action, PreviewDelete(_)) {
+                    return Ok(before);
+                }
+                field.replace(&before, String::new())?;
+                self.typing = Typing {
+                    undo: Some((String::new(), before)),
+                    ..Typing::default()
+                };
+                self.stamp.revision += 1;
+            }
+            Undo if !self.restricted() && self.typing.undo.is_some() => {
+                let (before, after) = self.typing.undo.take().ok_or("No undo record")?;
+                field.replace(&before, after.clone())?;
+                if after.ends_with(char::is_whitespace) && !before.is_empty() {
+                    self.record(after.trim_end(), true);
+                }
+                self.typing = Typing::default();
+                self.stamp.revision += 1;
+            }
+            other => {
+                let keys = match other {
+                    Key(k) => vec![k],
+                    Chord(keys) if self.allows_macros() => keys,
+                    Undo if !self.restricted() => vec!["Ctrl".into(), "z".into()],
+                    _ => return Err("Action unavailable for this input field".into()),
+                };
+                self.typing = Typing::default();
+                field.apply(self.commit())?;
+                if let Some(b) = &mut field.backend {
+                    b.chord(&keys)?;
+                } else if keys == ["Enter"] {
+                    field.sample.push('\n');
+                } else {
+                    return Ok(keys.join(" + "));
+                }
+            }
+        }
+        Ok(String::new())
+    }
+}

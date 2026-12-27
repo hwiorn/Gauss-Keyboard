@@ -8,15 +8,33 @@ pub enum Layout {
     Cheonjiin,
     Naratgul,
     Sebeolsik390,
+    Sebeolsik391,
+    Qwerty,
+    Dvorak,
+    Colemak,
+    Workman,
 }
 
 impl Layout {
+    pub fn accepts(self, key: char) -> bool {
+        match self {
+            Self::Dubeolsik => key.is_ascii_alphabetic(),
+            Self::Cheonjiin => key.is_ascii_digit(),
+            Self::Naratgul => key.is_ascii_digit() || matches!(key, '*' | '#'),
+            _ => key.is_ascii_graphic(),
+        }
+    }
     pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "dubeolsik" => Some(Self::Dubeolsik),
+        match name.to_ascii_lowercase().as_str() {
+            "dubeolsik" | "2-ksx5002" => Some(Self::Dubeolsik),
             "cheonjiin" => Some(Self::Cheonjiin),
             "naratgul" => Some(Self::Naratgul),
             "3-90" => Some(Self::Sebeolsik390),
+            "3-91" => Some(Self::Sebeolsik391),
+            "qwerty" => Some(Self::Qwerty),
+            "dvorak" => Some(Self::Dvorak),
+            "colemak" => Some(Self::Colemak),
+            "workman" => Some(Self::Workman),
             _ => None,
         }
     }
@@ -25,24 +43,70 @@ impl Layout {
 pub struct LayoutComposer {
     layout: Layout,
     keys: String,
+    taps: Vec<(usize, Option<u64>)>,
 }
 impl LayoutComposer {
     pub fn new(layout: Layout) -> Self {
         Self {
             layout,
             keys: String::new(),
+            taps: Vec::new(),
         }
     }
     pub fn push(&mut self, key: char) {
+        self.taps.push((self.keys.len(), None));
+        self.keys.push(key);
+    }
+
+    /// Monotonic timestamps in ms. A long pause separates repeated keys,
+    /// never a consonant from the next vowel. Raw push uses explicit '|'.
+    pub fn push_at(&mut self, key: char, elapsed_ms: u64) {
+        let repeated = match self.layout {
+            Layout::Cheonjiin => matches!(key, '0' | '4'..='9'),
+            Layout::Naratgul => matches!(key, '3' | '6'),
+            _ => false,
+        };
+        let start = self.keys.len();
+        if repeated
+            && self.keys.ends_with(key)
+            && self
+                .taps
+                .last()
+                .and_then(|t| t.1)
+                .is_some_and(|previous| elapsed_ms < previous || elapsed_ms - previous >= 600)
+        {
+            self.keys.push('|');
+        }
+        self.taps.push((start, Some(elapsed_ms)));
         self.keys.push(key);
     }
     pub fn backspace(&mut self) {
-        self.keys.pop();
+        if let Some((offset, _)) = self.taps.pop() {
+            self.keys.truncate(offset);
+        }
     }
     pub fn text(&self) -> String {
         match self.layout {
             Layout::Dubeolsik => compose(&self.keys),
-            Layout::Sebeolsik390 => three_set(&self.keys),
+            Layout::Sebeolsik390 | Layout::Sebeolsik391 => {
+                three_set(&self.keys, self.layout == Layout::Sebeolsik391)
+            }
+            Layout::Qwerty => self.keys.clone(),
+            Layout::Dvorak => latin(
+                &self.keys,
+                b"',.pyfgcrl/=aoeuidhtns-;qjkxbmwvz[]",
+                b"\"<>PYFGCRL?+AOEUIDHTNS_:QJKXBMWVZ{}",
+            ),
+            Layout::Colemak => latin(
+                &self.keys,
+                b"qwfpgjluy;[]arstdhneio'zxcvbkm,./-=",
+                b"QWFPGJLUY:{}ARSTDHNEIO\"ZXCVBKM<>?_+",
+            ),
+            Layout::Workman => latin(
+                &self.keys,
+                b"qdrwbjfup;[]ashtgyneoi'zxmcvkl,./-=",
+                b"QDRWBJFUP:{}ASHTGYNEOI\"ZXMCVKL<>?_+",
+            ),
             Layout::Cheonjiin | Layout::Naratgul => self
                 .keys
                 .split('|')
@@ -57,6 +121,20 @@ impl LayoutComposer {
                 .collect(),
         }
     }
+}
+
+fn latin(input: &str, plain: &[u8; 35], shift: &[u8; 35]) -> String {
+    const L: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./-=";
+    const U: &str = "QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?_+";
+    input
+        .chars()
+        .map(|k| {
+            L.find(k)
+                .map(|i| plain[i] as char)
+                .or_else(|| U.find(k).map(|i| shift[i] as char))
+                .unwrap_or(k)
+        })
+        .collect()
 }
 
 fn compose(keys: &str) -> String {
@@ -157,14 +235,70 @@ fn naratgul(input: &str) -> String {
     keys
 }
 
-// 3-90 has distinct physical onset and coda keys. Build one syllable at a
+fn final_symbol(key: char) -> char {
+    match key {
+        'Y' => '5',
+        'U' => '6',
+        'I' => '7',
+        'O' => '8',
+        'P' => '9',
+        'H' => '0',
+        'J' => '1',
+        'K' => '2',
+        'L' => '3',
+        ':' => '4',
+        'B' => '?',
+        'N' => '-',
+        'M' => '"',
+        '<' => ',',
+        '>' => '.',
+        '?' => '!',
+        '~' => '※',
+        '^' => '=',
+        '&' => '“',
+        '*' => '”',
+        '(' => '\'',
+        ')' => '~',
+        '_' => ';',
+        '+' => '<',
+        '|' => '\\',
+        '`' => '*',
+        '-' => ')',
+        '=' => '>',
+        '\\' => ':',
+        '[' => '(',
+        ']' => '<',
+        '{' => '%',
+        '}' => '/',
+        '"' => '·',
+        _ => key,
+    }
+}
+
+// 3-90 and 3-91 have distinct physical onset and coda keys. Build one syllable at a
 // time to prevent an explicit coda migrating onto the next syllable.
-fn three_set(input: &str) -> String {
+fn three_set(input: &str, final_layout: bool) -> String {
     let mut out = String::new();
     let mut cell = String::new();
     let mut stage = 0;
     for key in input.chars() {
         let (role, mapped) = match key {
+            '!' if final_layout => (3, "R"),
+            '@' if final_layout => (3, "fr"),
+            '#' if final_layout => (3, "w"),
+            '$' if final_layout => (3, "fa"),
+            '%' if final_layout => (3, "fg"),
+            'E' if final_layout => (3, "sw"),
+            'D' if final_layout => (3, "fq"),
+            'T' if final_layout => (3, "ft"),
+            'V' if final_layout => (3, "rt"),
+            'C' if final_layout => (3, "z"),
+            'G' if final_layout => (2, "O"),
+            'R' if final_layout => (3, "fg"),
+            'F' if final_layout => (3, "fv"),
+            'Y' | 'U' | 'I' | 'O' | 'P' | 'H' | 'J' | 'K' | 'L' | ':' | 'B' if final_layout => {
+                (0, "")
+            }
             'k' => (1, "r"),
             'h' => (1, "s"),
             'u' => (1, "e"),
@@ -230,24 +364,28 @@ fn three_set(input: &str) -> String {
             cell.clear();
         }
         if role == 0 {
-            out.push(match key {
-                '<' => '2',
-                '>' => '3',
-                'B' => '!',
-                'G' => '/',
-                'H' => '\'',
-                'I' => '8',
-                'J' => '4',
-                'K' => '5',
-                'L' => '6',
-                'M' => '1',
-                'N' => '0',
-                'O' => '9',
-                'P' => '>',
-                'T' => ';',
-                'U' => '7',
-                'Y' => '<',
-                _ => key,
+            out.push(if final_layout {
+                final_symbol(key)
+            } else {
+                match key {
+                    '<' => '2',
+                    '>' => '3',
+                    'B' => '!',
+                    'G' => '/',
+                    'H' => '\'',
+                    'I' => '8',
+                    'J' => '4',
+                    'K' => '5',
+                    'L' => '6',
+                    'M' => '1',
+                    'N' => '0',
+                    'O' => '9',
+                    'P' => '>',
+                    'T' => ';',
+                    'U' => '7',
+                    'Y' => '<',
+                    _ => key,
+                }
             });
         } else {
             cell.push_str(mapped);

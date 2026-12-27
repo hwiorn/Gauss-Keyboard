@@ -15,9 +15,11 @@ use std::{
 const USAGE: &str = "Usage: gauss-keyboard <command>
   --keyboard | --settings   Open the keyboard or settings (gui feature)
   --preview                 Open a standalone keyboard preview (gui feature)
-  --compose [layout] keys   dubeolsik (default), cheonjiin, naratgul, 3-90
-  --type keys               Simulate a focused Korean text field locally
-  [--pack file] --suggest text | --swipe keys
+  --compose [layout] keys   dubeolsik (default), cheonjiin, naratgul, 3-90, 3-91, qwerty, dvorak, colemak, workman
+  [--profile name] --type keys               Simulate a focused Korean text field locally
+  [--profile name] [--pack file] --suggest text | --swipe keys
+  --voice status | install ID LANG MODEL_FILE | select ID
+  --voice pcm LANG FILE ABSOLUTE_RUNNER | record LANG SECONDS ABSOLUTE_RUNNER
   --export-settings         Write settings backup to stdout
   --diagnose                Query Wayland without sending keys
   --version | --help";
@@ -52,8 +54,38 @@ fn load_settings() -> Result<Settings, String> {
 }
 
 fn run(args: &[&str]) -> Result<Option<String>, String> {
+    let (manual, args) = match args {
+        ["--profile", name, rest @ ..]
+            if !name.trim().is_empty()
+                && !name.chars().any(char::is_control)
+                && matches!(
+                    rest.first(),
+                    Some(&("--type" | "--pack" | "--suggest" | "--swipe"))
+                ) =>
+        {
+            (Some(*name), rest)
+        }
+        _ => (None, args),
+    };
+    let settings = || {
+        let config = load_settings()?;
+        if manual.is_some_and(|id| !config.profiles.contains_key(id)) {
+            return Err("Unknown profile".to_owned());
+        }
+        Ok(config)
+    };
     let text = match args {
-        ["--help"] => USAGE.to_owned(),
+        ["--help"] => format!(
+            "{USAGE}\ngui: {}",
+            if cfg!(feature = "gui") {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        ),
+        ["--voice", rest @ ..] => gauss_keyboard::voice::cli(
+            &rest.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>(),
+        )?,
         ["--version"] => concat!("gauss-keyboard ", env!("CARGO_PKG_VERSION")).to_owned(),
         ["--diagnose"] => platform::diagnose().map_err(|err| format!("Wayland: {err}"))?,
         ["--keyboard"] | ["--settings"] | ["--preview"] => return desktop(args[0]).map(|_| None),
@@ -69,10 +101,11 @@ fn run(args: &[&str]) -> Result<Option<String>, String> {
             compose(layout, keys)
         }
         ["--type", keys] if printable(keys) => {
-            let mut session = Session::new(load_settings()?);
+            let mut session = Session::new(settings()?);
             session.focus(1, "gauss-keyboard", "text", false);
+            session.select_profile(manual);
             match session.profile().layout.as_str() {
-                "default" | "dubeolsik" => session.set_korean(true),
+                "default" | "dubeolsik" => session.set_korean(!session.profile().coding),
                 name => {
                     let layout = Layout::parse(name).ok_or("Unsupported profile layout")?;
                     return Ok(Some(compose(layout, keys)));
@@ -91,11 +124,16 @@ fn run(args: &[&str]) -> Result<Option<String>, String> {
                 && !input.trim().is_empty()
                 && !input.chars().any(char::is_control) =>
         {
+            let config = settings()?;
+            let profile = config.profile("gauss-keyboard", "text", manual);
             let mut engine = LanguageEngine::default();
             if args.len() == 4 {
                 engine
                     .load_pack(Path::new(args[1]))
-                    .map_err(|e| format!("Language pack: {e}"))?;
+                    .map_err(|e| format!("Language pack: {}", e.kind()))?;
+            }
+            for word in config.dictionary.iter().chain(&profile.dictionary) {
+                engine.learn(word, false);
             }
             if *op == "--suggest" {
                 engine.suggest(input)
