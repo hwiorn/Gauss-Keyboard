@@ -174,7 +174,7 @@ fn saver_preserves_input_and_defers_personal_learning() {
         .unwrap();
     s.dispatch(Glide("keuyboaard".into()), None, &mut text, &mut pending)
         .unwrap();
-    assert_eq!(text, "keyboard keyboard");
+    assert_eq!(text, "keyboard keyboard ");
     s.record("gaussdeferred", false);
     assert!(!s.suggest("gaussdef").contains(&"gaussdeferred".to_string()));
     s.power.set(false);
@@ -233,4 +233,70 @@ fn absent_login_session_only_allows_basic_static_composition() {
     assert!(s.allows_static_conversion());
     s.set_test_sensor(None);
     assert!(!s.allows_static_conversion());
+}
+
+#[test]
+fn hide_when_attached_propagates_immediately_while_manual_show_works() {
+    let mut s = Session::new(Settings {
+        hide_when_attached: false,
+        pinned: false,
+        ..Settings::default()
+    });
+    s.focus(1, "notes", "text", false);
+    s.show();
+    s.set_attached(true);
+    assert!(s.visible());
+
+    // Toggling hide_when_attached on while attached hides immediately
+    let next = Settings {
+        hide_when_attached: true,
+        ..Settings::default()
+    };
+    s.try_replace_settings(next).unwrap();
+    assert!(!s.visible());
+
+    // Manual Show still opens the OSK even while attached
+    s.show();
+    assert!(s.visible());
+
+    // Pinned OSK ignores hide_when_attached
+    let pinned = Settings {
+        hide_when_attached: true,
+        pinned: true,
+        ..Settings::default()
+    };
+    s.try_replace_settings(pinned).unwrap();
+    assert!(s.visible());
+}
+
+#[test]
+fn greeter_locked_session_allows_basic_typing_and_blocks_personal_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let personal = dir.path().join("personal.json");
+    let mut s = Session::new(Settings {
+        languages: vec!["ko".into(), "en".into()],
+        voice_enabled: true,
+        clipboard_enabled: true,
+        shortcuts_enabled: true,
+        shortcut_consent: true,
+        ..Settings::default()
+    });
+    s.set_locked(true);
+    s.focus(1, "greeter", "login", false);
+    assert!(s.locked() && s.restricted());
+    assert!(!s.allows_voice());
+    assert!(!s.allows_clipboard());
+    assert!(!s.allows_cloud());
+    assert!(!s.allows_macros());
+    assert!(!s.shortcut_access(Some((1, 1))).permitted());
+    assert!(s.suggest("key").is_empty());
+
+    // Basic character, digit, and language-switch input still work on locked/greeter fields
+    assert_eq!(s.push('r').preedit, "ㄱ");
+    assert_eq!(s.push('9').commit, "ㄱ9");
+    assert!(s.switch_language().is_ok());
+    assert_eq!(s.language(), "en");
+    assert_eq!(s.push('a').commit, "a");
+    // No personal data written to disk
+    assert!(!personal.exists());
 }

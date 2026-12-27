@@ -228,7 +228,10 @@ impl Desktop {
             changed = true;
             match event {
                 Update::Loading => {
-                    if v.stage != Some("Finishing") {
+                    if !matches!(
+                        v.stage,
+                        Some("Mic on · Speak" | "Recognizing" | "Finishing")
+                    ) {
                         v.stage = Some("Mic on · Loading")
                     }
                 }
@@ -330,5 +333,33 @@ mod tests {
         assert!(!matches_target(7, 7, true, true));
         assert!(!matches_target(7, 7, false, false));
         assert!(matches_target(7, 7, true, false));
+    }
+    #[test]
+    fn stage_transitions_never_regress() {
+        let mut stage: Option<&'static str> = Some("Recognizing");
+        // Late Loading or Recording must not regress Recognizing/Finishing
+        let apply = |stage: &mut Option<&'static str>, u: Update| match u {
+            Update::Loading => {
+                if !matches!(*stage, Some("Mic on · Speak" | "Recognizing" | "Finishing")) {
+                    *stage = Some("Mic on · Loading");
+                }
+            }
+            Update::Recording => {
+                if !matches!(*stage, Some("Finishing" | "Recognizing")) {
+                    *stage = Some("Mic on · Speak");
+                }
+            }
+            Update::Recognizing if *stage != Some("Finishing") => {
+                *stage = Some("Recognizing");
+            }
+            _ => {}
+        };
+        apply(&mut stage, Update::Recording);
+        assert_eq!(stage, Some("Recognizing"));
+        apply(&mut stage, Update::Loading);
+        assert_eq!(stage, Some("Recognizing"));
+        stage = Some("Mic on · Speak");
+        apply(&mut stage, Update::Loading);
+        assert_eq!(stage, Some("Mic on · Speak"));
     }
 }

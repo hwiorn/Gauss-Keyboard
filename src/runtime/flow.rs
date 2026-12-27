@@ -28,20 +28,20 @@ fn keyboard_preview_matches_composition_and_clears_on_focus_loss() {
         &mut pending,
         SelectSuggestion("keyboard".into()),
     );
-    assert_eq!(text, "한글 keyboard");
+    assert_eq!(text, "한글 keyboard ");
     assert_eq!(
         send(&mut s, &mut text, &mut pending, PreviewDelete(1)),
-        "keyboard"
+        "keyboard "
     );
-    assert_eq!(text, "한글 keyboard");
+    assert_eq!(text, "한글 keyboard ");
     send(&mut s, &mut text, &mut pending, DeleteWords(1));
     assert_eq!(text, "한글 ");
     send(&mut s, &mut text, &mut pending, Undo);
-    assert_eq!(text, "한글 keyboard");
+    assert_eq!(text, "한글 keyboard ");
     s.focus(2, "preview", "general", true);
     assert!(s.candidates().is_empty());
     assert!(s.dispatch(Undo, None, &mut text, &mut pending).is_err());
-    assert_eq!(text, "한글 keyboard");
+    assert_eq!(text, "한글 keyboard ");
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn glide_backspace_restores_choices_without_retyping() {
     s.focus(1, "preview", "general", false);
     s.set_language("en").unwrap();
     send(&mut s, &mut text, &mut pending, Glide("keuyboaard".into()));
-    assert_eq!(text, "keyboard");
+    assert_eq!(text, "keyboard ");
     send(&mut s, &mut text, &mut pending, Key("Backspace".into()));
     assert_eq!(text, "");
     assert!(s.candidates().contains(&"keyboard".into()));
@@ -61,7 +61,87 @@ fn glide_backspace_restores_choices_without_retyping() {
         &mut pending,
         SelectSuggestion("keyboard".into()),
     );
+    assert_eq!(text, "keyboard ");
+}
+
+#[test]
+fn english_auto_spacing_punctuation_collapse_and_non_spaced_suppression() {
+    let mut s = Session::default();
+    let (mut text, mut pending) = (String::new(), String::new());
+    s.focus(1, "notes", "text", false);
+    s.set_language("en").unwrap();
+
+    // Consecutive English glides auto-space between words
+    send(&mut s, &mut text, &mut pending, Glide("keuyboaard".into()));
+    send(&mut s, &mut text, &mut pending, Glide("keuyboaard".into()));
+    assert_eq!(text, "keyboard keyboard ");
+
+    // Closing punctuation collapses the auto-inserted trailing space
+    send(&mut s, &mut text, &mut pending, Text(".".into()));
+    assert_eq!(text, "keyboard keyboard.");
+
+    // Suggestion + closing punctuation collapses trailing space
+    text.clear();
+    send(&mut s, &mut text, &mut pending, Text("keyb".into()));
+    send(
+        &mut s,
+        &mut text,
+        &mut pending,
+        SelectSuggestion("keyboard".into()),
+    );
+    assert_eq!(text, "keyboard ");
+    send(&mut s, &mut text, &mut pending, Text(",".into()));
+    assert_eq!(text, "keyboard,");
+
+    // URL/email category suppresses auto-spacing
+    text.clear();
+    s.focus(2, "browser", "url", false);
+    s.set_language("en").unwrap();
+    send(&mut s, &mut text, &mut pending, Text("keyb".into()));
+    send(
+        &mut s,
+        &mut text,
+        &mut pending,
+        SelectSuggestion("keyboard".into()),
+    );
     assert_eq!(text, "keyboard");
+
+    // Coding profile suppresses auto-spacing
+    text.clear();
+    s.focus(3, "terminal", "terminal", false);
+    s.set_language("en").unwrap();
+    assert!(!s.allows_auto_space());
+
+    // Non-spaced CJK (Japanese) suppresses auto-spacing
+    let mut ja = Session::new(Settings {
+        languages: vec!["ja".into()],
+        ..Settings::default()
+    });
+    ja.focus(4, "notes", "text", false);
+    assert!(!ja.allows_auto_space());
+}
+
+#[test]
+fn physical_key_flushes_pending_composition_and_hides_unless_pinned() {
+    let mut s = Session::default();
+    s.focus(1, "notes", "text", false);
+    s.show();
+    assert!(s.visible());
+    assert_eq!(s.push('r').preedit, "ㄱ");
+    assert_eq!(s.push('k').preedit, "가");
+
+    // Physical keyboard activity hides OSK and flushes pending Hangul composition
+    s.physical_key();
+    assert!(!s.visible());
+    assert_eq!(s.commit().commit, "");
+
+    // Pinned OSK stays visible on physical key, but still flushes pending composition
+    s.pin(true);
+    assert!(s.visible());
+    assert_eq!(s.push('r').preedit, "ㄱ");
+    s.physical_key();
+    assert!(s.visible());
+    assert_eq!(s.commit().commit, "");
 }
 
 #[test]

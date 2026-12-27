@@ -21,6 +21,7 @@ struct Stroke {
     moved: bool,
     handled: bool,
     selection_contact: bool,
+    secondary_contacts: Vec<u64>,
     space_gesture: SpaceGesture,
     mode: LayoutMode,
     glide_pad: bool,
@@ -60,6 +61,7 @@ impl Pointer {
                 moved: false,
                 handled: false,
                 selection_contact: false,
+                secondary_contacts: Vec::new(),
                 space_gesture: k.space_gesture,
                 mode: k.mode,
                 glide_pad: k.glide_pad,
@@ -73,10 +75,39 @@ impl Pointer {
         if let Some(s) = self.0.as_mut() {
             let key = &s.keys[s.origin];
             if !key.suggestion && key.label == "Space" {
-                s.selection_contact = active;
-                s.handled |= active;
+                s.selection_contact = active || !s.secondary_contacts.is_empty();
+                s.handled |= s.selection_contact;
             }
         }
+    }
+
+    /// Track a secondary touch contact during an active Spacebar stroke without
+    /// aborting the primary stroke, enabling continuous Shift+Arrow selection.
+    pub fn secondary_down(&mut self, id: u64) -> bool {
+        if let Some(s) = self.0.as_mut() {
+            let key = &s.keys[s.origin];
+            if !key.suggestion && key.label == "Space" {
+                if !s.secondary_contacts.contains(&id) {
+                    s.secondary_contacts.push(id);
+                }
+                s.selection_contact = true;
+                s.handled = true;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn secondary_up(&mut self, id: u64) -> bool {
+        if let Some(s) = self.0.as_mut() {
+            let before = s.secondary_contacts.len();
+            s.secondary_contacts.retain(|&c| c != id);
+            if s.secondary_contacts.len() != before {
+                s.selection_contact = !s.secondary_contacts.is_empty();
+                return true;
+            }
+        }
+        false
     }
 
     pub fn cancel(&mut self, k: &mut Keyboard) {
@@ -348,6 +379,30 @@ mod tests {
         assert!(p.up(&mut k, x, f32::NAN, 240).is_empty());
         p.down(&k, 1000., 500., -10., -30., 300);
         assert!(p.up(&mut k, x, y, 350).is_empty());
+    }
+
+    #[test]
+    fn secondary_touch_on_spacebar_selects_continuously_without_aborting_stroke() {
+        let mut k = Keyboard::default();
+        let (mut p, x, y) = start(&k, "Space");
+        // Enter Spacebar trackpad mode
+        assert_eq!(p.move_to(&mut k, x + 16., y, 560), [Key("Right".into())]);
+        // 2nd finger down activates Shift+Arrow selection without aborting primary stroke
+        assert!(p.secondary_down(2));
+        assert_eq!(
+            p.move_to(&mut k, x + 32., y, 580),
+            [Chord(vec!["Shift".into(), "Right".into()])]
+        );
+        assert_eq!(
+            p.move_to(&mut k, x + 48., y, 600),
+            [Chord(vec!["Shift".into(), "Right".into()])]
+        );
+        // Lifting 2nd finger returns to plain cursor movement on the same Spacebar stroke
+        assert!(p.secondary_up(2));
+        assert_eq!(p.move_to(&mut k, x + 64., y, 620), [Key("Right".into())]);
+        // Releasing primary Spacebar does not emit a stray Space tap
+        assert!(p.up(&mut k, x + 64., y, 640).is_empty());
+        assert!(!k.active("Shift"));
     }
 }
 

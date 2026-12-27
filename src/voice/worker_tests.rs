@@ -375,3 +375,31 @@ fn microphone_needs_both_executable_helpers() {
     std::os::unix::fs::symlink(&asr, &vad).unwrap();
     assert!(sidecars(&exe).is_err());
 }
+
+#[test]
+fn poll_enforces_monotonic_phases_and_resets_on_completion() {
+    let mut w = Worker::default();
+    let (tx, rx) = mpsc::channel();
+    w.active = Some((Arc::new(Control::default()), rx));
+    tx.send(Update::Recognizing).unwrap();
+    tx.send(Update::Recording).unwrap();
+    tx.send(Update::Loading).unwrap();
+    tx.send(Update::Done).unwrap();
+
+    assert_eq!(w.poll(), Some(Update::Recognizing));
+    assert_eq!(w.poll(), None);
+    assert_eq!(w.poll(), None);
+    assert_eq!(w.poll(), Some(Update::Done));
+    assert_eq!(w.phase, 0);
+
+    let (tx2, rx2) = mpsc::channel();
+    w.active = Some((Arc::new(Control::default()), rx2));
+    tx2.send(Update::Recording).unwrap();
+    tx2.send(Update::Loading).unwrap();
+    tx2.send(Update::Failed("err".into())).unwrap();
+
+    assert_eq!(w.poll(), Some(Update::Recording));
+    assert_eq!(w.poll(), None);
+    assert_eq!(w.poll(), Some(Update::Failed("err".into())));
+    assert_eq!(w.phase, 0);
+}

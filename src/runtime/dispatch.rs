@@ -7,6 +7,7 @@ pub(super) struct Typing {
     latin: String,
     glide: Vec<String>,
     undo: Option<(String, String)>,
+    auto_spaced: bool,
 }
 
 struct Field<'a> {
@@ -154,13 +155,36 @@ impl Session {
         self.route(action, &mut field)
     }
 
+    pub(super) fn allows_auto_space(&self) -> bool {
+        !self.restricted()
+            && !self.profile.coding
+            && !self.allows_static_conversion()
+            && !matches!(self.locale.as_str(), "ja" | "pinyin" | "chewing" | "th")
+            && !matches!(
+                self.category.as_str(),
+                "url" | "email" | "terminal" | "coding"
+            )
+    }
+
     fn route(&mut self, action: Action, field: &mut Field<'_>) -> Result<String, String> {
         use Action::*;
         let ordinary = !self.restricted() && !self.profile.coding;
         match action {
             ShowLayouts => return Err("Layout picker is a desktop action".into()),
             Text(text) => {
-                for c in text.nfc() {
+                let mut chars = text.nfc().peekable();
+                if self.typing.auto_spaced
+                    && chars
+                        .peek()
+                        .is_some_and(|c| matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']'))
+                {
+                    field.apply(Edit {
+                        backspace: true,
+                        ..Edit::default()
+                    })?;
+                }
+                self.typing.auto_spaced = false;
+                for c in chars {
                     self.typing.glide.clear();
                     self.typing.undo = None;
                     if ordinary && c.is_whitespace() && !self.typing.latin.is_empty() {
@@ -200,6 +224,7 @@ impl Session {
                 field.apply(self.switch_language()?)?;
             }
             Key(k) if k == "Backspace" => {
+                self.typing.auto_spaced = false;
                 if !self.typing.glide.is_empty() {
                     if let Some((before, _)) = self.typing.undo.take() {
                         field.replace(&before, String::new())?;
@@ -213,15 +238,25 @@ impl Session {
                 self.typing.latin.pop();
                 field.apply(self.backspace())?;
             }
-            Key(k) if k == "Space" => field.apply(self.push(' '))?,
+            Key(k) if k == "Space" => {
+                self.typing.auto_spaced = false;
+                field.apply(self.push(' '))?;
+            }
             Glide(keys) if ordinary && self.conversion.is_none() => {
                 let choices = self.language.swipe(&keys);
                 let best = choices.first().ok_or("No glide candidates")?.clone();
+                let auto_spaced = self.allows_auto_space();
+                let committed = if auto_spaced {
+                    format!("{best} ")
+                } else {
+                    best
+                };
                 field.apply(self.commit())?;
-                field.replace("", best.clone())?;
+                field.replace("", committed.clone())?;
                 self.typing = Typing {
                     glide: choices,
-                    undo: Some((best, String::new())),
+                    undo: Some((committed, String::new())),
+                    auto_spaced,
                     ..Typing::default()
                 };
             }
@@ -256,11 +291,18 @@ impl Session {
                         .unwrap_or_default()
                 };
                 let prior = self.composer.text();
-                field.replace(&old, word.clone())?;
+                let auto_spaced = self.allows_auto_space();
+                let committed = if auto_spaced {
+                    format!("{word} ")
+                } else {
+                    word.clone()
+                };
+                field.replace(&old, committed.clone())?;
                 self.commit();
                 self.record(&word, false);
                 self.typing = Typing {
-                    undo: Some((word, old + &prior)),
+                    undo: Some((committed, old + &prior)),
+                    auto_spaced,
                     ..Typing::default()
                 };
             }

@@ -245,3 +245,42 @@ fn transport_loss_forgets_surrounding_text_and_active_target() {
     assert_eq!(ime.word_before(1), None);
     assert_ne!(ime.generation(), previous);
 }
+
+#[test]
+fn v1_word_delete_undo_and_fail_closed_modifier_boundary() {
+    let (mut server, result) = Server::connect(true);
+    let mut ime = result.unwrap();
+    let ctx = server.activate();
+    ctx.content_type(0, 0);
+    ctx.surrounding_text("hello world".into(), 11, 11);
+    ctx.commit_state(21);
+    server.dispatch();
+    ime.poll().unwrap();
+    let _ = server.edits();
+
+    // PreviewDelete inspects word_before without emitting any wire edit
+    assert_eq!(ime.word_before(1), Some("world"));
+    assert!(server.edits().is_empty());
+
+    // DeleteWords deletes the word cleanly on V1 via delete_before
+    ime.delete_before("world").unwrap();
+    assert!(matches!(
+        &server.edits()[..],
+        [
+            Edit::DeleteSurroundingText { index: -5, length: 5 },
+            Edit::CommitString { serial: 21, text }
+        ] if text.is_empty()
+    ));
+
+    // Undo after DeleteWords re-commits the deleted text cleanly on V1
+    ime.commit("world").unwrap();
+    assert!(matches!(
+        &server.edits()[..],
+        [Edit::CommitString { serial: 21, text }] if text == "world"
+    ));
+
+    // Protocol safety boundary: V1 rejects modified chords because KWin strips
+    // modifiers on zwp_text_input_v3, and never leaks keys to unfocused targets.
+    assert!(ime.chord(&["Ctrl".into(), "c".into()]).is_err());
+    assert!(server.edits().is_empty());
+}

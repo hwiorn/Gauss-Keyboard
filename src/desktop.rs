@@ -49,7 +49,7 @@ fn options(normal: bool) -> WindowOptions {
                 | layer_shell::Anchor::LEFT
                 | layer_shell::Anchor::RIGHT,
             keyboard_interactivity: KeyboardInteractivity::None,
-            exclusive_zone: Some(px(340.)),
+            exclusive_zone: None,
             ..Default::default()
         });
     }
@@ -63,6 +63,33 @@ pub fn preview() -> Result<(), String> {
 }
 fn layer_size(width: f32, height: f32) -> (f32, f32) {
     (width.min(920.), height.min(340.))
+}
+fn sync_layer_bounds(
+    requested: &mut Option<Size<Pixels>>,
+    retries: &mut u8,
+    wanted: Size<Pixels>,
+    size: Size<Pixels>,
+) -> bool {
+    if wanted.width <= px(0.) || wanted.height <= px(0.) {
+        return false;
+    }
+    if size == wanted {
+        *requested = Some(wanted);
+        *retries = 0;
+        return false;
+    }
+    if *requested == Some(wanted) {
+        return false;
+    }
+    if *retries < 8 {
+        *retries += 1;
+        if *retries >= 8 {
+            *requested = Some(wanted);
+        }
+        return true;
+    }
+    *requested = Some(wanted);
+    false
 }
 fn visible_key(raw: &str) -> String {
     match raw {
@@ -213,6 +240,7 @@ struct Desktop {
     pointer: Pointer,
     layer: bool,
     requested: Option<Size<Pixels>>,
+    layer_resize_retries: u8,
     down: Option<(Instant, u64)>,
     trail: std::collections::VecDeque<Point<Pixels>>,
 }
@@ -247,6 +275,7 @@ impl Desktop {
             pointer: Default::default(),
             layer: false,
             requested: None,
+            layer_resize_retries: 0,
             down: None,
             trail: Default::default(),
         };
@@ -535,13 +564,15 @@ impl Render for Desktop {
             let bounds = output.bounds();
             let (width, height) = layer_size(bounds.size.width.into(), bounds.size.height.into());
             let wanted = gpui::size(px(width), px(height));
-            if width > 0. && height > 0. && self.requested != Some(wanted) {
-                self.requested = Some(wanted);
-                if wanted != size {
-                    self.cancel();
-                    window.set_exclusive_zone(wanted.height);
-                    window.resize(wanted);
-                }
+            if sync_layer_bounds(
+                &mut self.requested,
+                &mut self.layer_resize_retries,
+                wanted,
+                size,
+            ) {
+                self.cancel();
+                window.set_exclusive_zone(wanted.height);
+                window.resize(wanted);
             }
         }
         let mut root = div()
@@ -1037,6 +1068,41 @@ mod tests {
         assert_eq!((w, h), (360., 300.));
         assert_eq!(super::layer_size(300., 360.), (300., 340.));
         assert_eq!(super::layer_size(1920., 1080.), (920., 340.));
+    }
+    #[test]
+    fn compact_layer_bounds_retry_until_converged() {
+        let wanted = gpui::size(gpui::px(360.), gpui::px(300.));
+        let stale = gpui::size(gpui::px(920.), gpui::px(340.));
+        let mut requested = None;
+        let mut retries = 0;
+        assert!(super::sync_layer_bounds(
+            &mut requested,
+            &mut retries,
+            wanted,
+            stale
+        ));
+        assert_eq!(requested, None);
+        assert!(super::sync_layer_bounds(
+            &mut requested,
+            &mut retries,
+            wanted,
+            stale
+        ));
+        assert!(!super::sync_layer_bounds(
+            &mut requested,
+            &mut retries,
+            wanted,
+            wanted
+        ));
+        assert_eq!(requested, Some(wanted));
+        assert_eq!(retries, 0);
+        // Once converged, no further resize is requested.
+        assert!(!super::sync_layer_bounds(
+            &mut requested,
+            &mut retries,
+            wanted,
+            wanted
+        ));
     }
     #[test]
     fn static_conversion_independent_of_general_predictions() {

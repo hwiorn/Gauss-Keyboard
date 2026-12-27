@@ -280,6 +280,11 @@ impl Session {
     }
     pub fn physical_key(&mut self) {
         self.stamp.revision += 1;
+        self.composer = LayoutComposer::new(self.layout);
+        self.typing = dispatch::Typing::default();
+        if let Some(ime) = &mut self.conversion {
+            ime.reset();
+        }
         if !self.settings.pinned {
             self.hide();
         }

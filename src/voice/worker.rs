@@ -305,6 +305,7 @@ type Cache = Arc<Mutex<Option<(Server, Instant)>>>;
 #[derive(Default)]
 pub struct Worker {
     active: Option<(Arc<Control>, Receiver<Update>)>,
+    phase: u8,
     cache: Cache,
     live_cache: live::Cache,
     view: Option<(Target, String)>,
@@ -380,15 +381,25 @@ impl Worker {
         // A short recording can finish while the CPU runner is still starting.
         // The two senders may race, so enforce monotonic phases at the receiver.
         let control = &self.active.as_ref()?.0;
-        if matches!(update, Update::Recognizing) {
-            control.recognizing.store(true, Ordering::Release);
-        } else if matches!(update, Update::Recording) && control.recognizing.load(Ordering::Acquire)
-        {
-            return None;
+        let rank = match &update {
+            Update::Loading => 1,
+            Update::Recording => 2,
+            Update::Recognizing => 3,
+            _ => 0,
+        };
+        if rank > 0 {
+            if rank == 3 {
+                control.recognizing.store(true, Ordering::Release);
+            }
+            if rank < self.phase || (rank == 2 && control.recognizing.load(Ordering::Acquire)) {
+                return None;
+            }
+            self.phase = rank;
         }
         if matches!(update, Update::Failed(_) | Update::Done) {
             self.active = None;
             self.view = None;
+            self.phase = 0;
         }
         Some(update)
     }
@@ -401,6 +412,7 @@ impl Worker {
         if let Some((ctrl, _)) = self.active.take() {
             ctrl.cancel.store(true, Ordering::Release);
         }
+        self.phase = 0;
         self.deferred = None;
         self.cache = Cache::default();
         self.live_cache = live::Cache::default();

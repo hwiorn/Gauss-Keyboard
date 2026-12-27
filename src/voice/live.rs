@@ -45,7 +45,7 @@ pub(super) fn publish(
     let send = |e| tx.send(e).map_err(|_| "Cancelled".to_owned());
     match event {
         stream::Update::Ready {} => {
-            if !c.stop.load(Ordering::Acquire) {
+            if !c.stop.load(Ordering::Acquire) && !c.recognizing.load(Ordering::Acquire) {
                 send(Update::Recording)?;
             }
         }
@@ -123,6 +123,7 @@ fn run(
     let feed = thread::spawn(move || {
         let result = feed(input, ctrl.clone(), audio);
         if ctrl.check().is_ok() {
+            ctrl.recognizing.store(true, Ordering::Release);
             let _ = feedback.send(Update::Recognizing);
         }
         result
