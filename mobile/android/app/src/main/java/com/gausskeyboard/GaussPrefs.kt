@@ -1,18 +1,31 @@
 package com.gausskeyboard
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.UserManager
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * App-private persistent settings for Gauss Keyboard Android (`allowBackup="false"`, zero secrets).
+ * Direct Boot safe: falls back to device-protected storage when the user is not yet unlocked.
  */
 class GaussPrefs(context: Context) {
+    private val storageContext: Context = run {
+        val app = context.applicationContext
+        val um = app.getSystemService(Context.USER_SERVICE) as? UserManager
+        if (um != null && !um.isUserUnlocked) {
+            app.createDeviceProtectedStorageContext()
+        } else {
+            app
+        }
+    }
+
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        storageContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val secretPrefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(SECRET_PREFS_NAME, Context.MODE_PRIVATE)
+        storageContext.getSharedPreferences(SECRET_PREFS_NAME, Context.MODE_PRIVATE)
 
     var hapticsEnabled: Boolean
         get() = prefs.getBoolean(KEY_HAPTICS, true)
@@ -248,6 +261,16 @@ class GaussPrefs(context: Context) {
                 "http" -> host in LOCAL_CLEARTEXT_HOSTS
                 else -> false
             }
+        }
+
+        fun isUserUnlocked(context: Context): Boolean {
+            val um = context.getSystemService(Context.USER_SERVICE) as? UserManager
+            return um?.isUserUnlocked ?: true
+        }
+
+        fun isKeyguardLocked(context: Context): Boolean {
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            return km?.isKeyguardLocked ?: false
         }
 
         val DEFAULT_SNIPPETS = listOf(

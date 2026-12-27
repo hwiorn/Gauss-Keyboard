@@ -91,6 +91,34 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(10) }
         }
         setupCard.addView(testInput)
+
+        val passwordInput = EditText(this).apply {
+            hint = "Password test box (verifies Private mode: no mic/suggestions/clipboard)"
+            setTextColor(inkColor)
+            setHintTextColor(mutedColor)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        setupCard.addView(passwordInput)
+
+        val numberInput = EditText(this).apply {
+            hint = "Number test box (verifies automatic ?123 number layer switch)"
+            setTextColor(inkColor)
+            setHintTextColor(mutedColor)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        setupCard.addView(numberInput)
         root.addView(setupCard)
 
         // Typing & Gesture Settings Card

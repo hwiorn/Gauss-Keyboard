@@ -63,6 +63,7 @@ class GaussInputMethodService :
     private var ctrlActive: Boolean = false
     private var altActive: Boolean = false
     private var isSensitiveField: Boolean = false
+    private var isLockedDevice: Boolean = false
     private var isCodingApp: Boolean = false
     private var posture: LayoutPosture = LayoutPosture.DOCKED
     private var drawerMode: DrawerMode = DrawerMode.NONE
@@ -113,8 +114,8 @@ class GaussInputMethodService :
         voiceController = GaussVoiceController(this, this)
         lastCalibrationResetAt = prefs.calibrationResetAt
         engineHandle = GaussNative.create()
-        if (engineHandle != 0L) {
-            GaussNative.setDataDir(engineHandle, filesDir.absolutePath)
+        if (engineHandle != 0L && GaussPrefs.isUserUnlocked(this)) {
+            runCatching { GaussNative.setDataDir(engineHandle, filesDir.absolutePath) }
         }
         loadCatalogs()
         applyActiveLocaleAndLayout()
@@ -215,24 +216,30 @@ class GaussInputMethodService :
                 variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
             )
         val noLearning = (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+        val locked = !GaussPrefs.isUserUnlocked(this) || GaussPrefs.isKeyguardLocked(this)
 
-        isSensitiveField = isPassword || noLearning
+        isLockedDevice = locked
+        isSensitiveField = isPassword || noLearning || locked
         GaussNative.setSensitive(engineHandle, isSensitiveField)
 
         val pkg = info.packageName?.lowercase().orEmpty()
-        isCodingApp = CODING_PACKAGES.any { pkg.contains(it) }
+        isCodingApp = !locked && CODING_PACKAGES.any { pkg.contains(it) }
         val category = when {
             isCodingApp -> "coding"
             inputClass == InputType.TYPE_CLASS_NUMBER || inputClass == InputType.TYPE_CLASS_PHONE -> "number"
             variation == InputType.TYPE_TEXT_VARIATION_URI -> "url"
             variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
                 variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> "email"
-            MAIL_PACKAGES.any { pkg.contains(it) } -> "mail"
-            CHAT_PACKAGES.any { pkg.contains(it) } -> "chat"
+            !locked && MAIL_PACKAGES.any { pkg.contains(it) } -> "mail"
+            !locked && CHAT_PACKAGES.any { pkg.contains(it) } -> "chat"
             else -> "text"
         }
         GaussNative.setCategory(engineHandle, category)
-        symbolLayer = if (category == "number") GaussKeyboardView.SymbolLayer.NUM_SYM else GaussKeyboardView.SymbolLayer.ALPHA
+        symbolLayer = if (inputClass == InputType.TYPE_CLASS_NUMBER || inputClass == InputType.TYPE_CLASS_PHONE) {
+            GaussKeyboardView.SymbolLayer.NUM_SYM
+        } else {
+            GaussKeyboardView.SymbolLayer.ALPHA
+        }
         activeSuggestions = emptyList()
         statusOverride = ""
         clearVoiceRevertState()
@@ -619,6 +626,7 @@ class GaussInputMethodService :
             val layName = layouts.firstOrNull { it.id == currentLayout }?.name ?: currentLayout
             val info = if (currentLocale == "ko") "$locName · $layName" else locName
             val suffix = when {
+                isLockedDevice -> " · Locked · Basic Input"
                 isSensitiveField -> " · Private"
                 isCodingApp -> " · Code"
                 else -> ""
@@ -953,16 +961,29 @@ class GaussInputMethodService :
             }
         }
 
-        if (deleteCount > 0) ic.deleteSurroundingText(deleteCount, 0)
-        if (backspace) ic.deleteSurroundingText(1, 0)
+        if (deleteCount > 0) {
+            runCatching { ic.deleteSurroundingText(deleteCount, 0) }
+        }
+        if (backspace) {
+            val ok = runCatching { ic.deleteSurroundingText(1, 0) }.getOrDefault(false)
+            if (!ok) {
+                runCatching {
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                }
+            }
+        }
         if (commit.isNotEmpty()) {
             clearVoiceRevertState()
-            ic.commitText(commit, 1)
+            runCatching { ic.commitText(commit, 1) }
         }
         if (preedit.isNotEmpty()) {
-            ic.setComposingText(preedit, 1)
+            val composed = runCatching { ic.setComposingText(preedit, 1) }.getOrDefault(false)
+            if (!composed) {
+                runCatching { ic.commitText(preedit, 1) }
+            }
         } else if (commit.isNotEmpty() || backspace || deleteCount > 0) {
-            ic.finishComposingText()
+            runCatching { ic.finishComposingText() }
         }
         rebuildAccessoryBar()
     }
