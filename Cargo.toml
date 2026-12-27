@@ -1,6 +1,7 @@
 [workspace]
 members = [".", "crates/gauss-mobile-ffi"]
 default-members = ["."]
+exclude = ["tools/gauss-vad", "tools/gauss-asr", "tests/isolated/driver"]
 
 [package]
 name = "gauss-keyboard"
