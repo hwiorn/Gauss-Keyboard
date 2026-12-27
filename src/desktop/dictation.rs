@@ -1,0 +1,231 @@
+use super::{Desktop, Duration, Instant};
+use crate::voice::{self, Target, Update, Worker};
+#[derive(Default)]
+pub(super) struct Dictation {
+    worker: Worker,
+    capture: Option<Target>,
+    stage: Option<&'static str>,
+    deferred: Option<(Target, Instant)>,
+}
+
+#[derive(PartialEq, Debug)]
+enum Command {
+    Start,
+    Stop,
+    Settings,
+    Preview,
+    Denied,
+}
+
+fn operation(preview: bool, ready: bool, busy: bool, allowed: bool) -> Command {
+    if preview {
+        Command::Preview
+    } else if busy {
+        Command::Stop
+    } else if !ready {
+        Command::Settings
+    } else if !allowed {
+        Command::Denied
+    } else {
+        Command::Start
+    }
+}
+fn matches_target(before: u64, now: u64, active: bool, restricted: bool) -> bool {
+    before == now && active && !restricted
+}
+impl Dictation {
+    pub(super) fn busy(&self) -> bool {
+        self.capture.is_some()
+    }
+    pub(super) fn has_recovery(&self) -> bool {
+        self.deferred.is_some()
+    }
+    pub(super) fn stage(&self) -> Option<&'static str> {
+        self.stage
+    }
+    pub(super) fn clear(&mut self) {
+        self.worker.cancel();
+        self.capture = None;
+        self.stage = None;
+        self.deferred = None;
+    }
+    fn stop(&mut self) {
+        self.worker.stop();
+        self.stage = Some("Finishing");
+    }
+}
+impl Drop for Dictation {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+impl Desktop {
+    pub(super) fn microphone(&mut self) -> Result<(), String> {
+        self.poll()?;
+        let v = &mut self.voice;
+        let busy = v.busy() || v.worker.pending();
+        let ready = !self.preview && !busy && voice::selected_model_ready();
+        match operation(
+            self.preview,
+            ready,
+            busy,
+            self.session.active() && self.session.allows_local_voice(),
+        ) {
+            Command::Preview => {
+                self.status = "Preview · No microphone".into();
+            }
+            Command::Denied => return Err("Choose an unrestricted text field".into()),
+            Command::Stop => v.stop(),
+            Command::Settings => {
+                self.settings = true;
+                self.prefs.open_voice();
+                self.status = "Set up a voice model".into();
+            }
+            Command::Start => {
+                if v.has_recovery() {
+                    return Err("Recover or discard pending speech first".into());
+                }
+                let target = Target {
+                    id: self.generation,
+                    generation: self.generation,
+                    sensitive: false,
+                };
+                let edit = self.session.commit();
+                self.edit(edit)?;
+                self.voice.worker.start(target)?;
+                self.voice.capture = Some(target);
+                self.voice.stage = Some("Mic on · Loading");
+                self.status.clear();
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn recover_voice(&mut self) -> Result<(), String> {
+        self.poll()?;
+        if !self.session.active() || !self.session.allows_local_voice() {
+            return Err("Choose an unrestricted text field".into());
+        }
+        let Some((target, start)) = self.voice.deferred else {
+            return Ok(());
+        };
+        if !matches_target(
+            target.generation,
+            self.generation,
+            self.session.active(),
+            !self.session.allows_local_voice(),
+        ) {
+            return Err("Original target unavailable".into());
+        }
+        self.voice.deferred = None;
+        if start.elapsed() >= Duration::from_secs(60) {
+            self.voice.clear();
+            return Err("Speech expired".into());
+        }
+        let b = self.backend.as_mut().ok_or("Input method unavailable")?;
+        let text = self.voice.worker.recover(target).ok_or("Speech expired")?;
+        if let Err(e) = b.commit_for(target.generation, &text) {
+            self.voice.worker.defer(target, text);
+            self.voice.deferred = Some((target, start));
+            return Err(e);
+        }
+        self.status = "Speech restored".into();
+        Ok(())
+    }
+    pub(super) fn update_voice(&mut self) -> bool {
+        let v = &mut self.voice;
+        if !v.busy() && !v.has_recovery() {
+            let _ = v.worker.poll();
+            return false;
+        }
+        if !self.config.voice_enabled
+            || self.session.locked()
+            || v.deferred
+                .is_some_and(|(_, t)| t.elapsed() >= Duration::from_secs(60))
+        {
+            v.clear();
+            return true;
+        }
+        let mut changed = false;
+        if let Some(target) = v.capture {
+            if !matches_target(
+                target.generation,
+                self.generation,
+                self.session.active(),
+                !self.session.allows_local_voice(),
+            ) && v.stage != Some("Finishing")
+            {
+                v.stop();
+                changed = true;
+            }
+        }
+        while let Some(event) = v.worker.poll() {
+            changed = true;
+            match event {
+                Update::Loading => {
+                    if v.stage != Some("Finishing") {
+                        v.stage = Some("Mic on · Loading")
+                    }
+                }
+                Update::Recording => {
+                    if v.stage != Some("Finishing") {
+                        v.stage = Some("Mic on · Speak")
+                    }
+                }
+                Update::Recognizing => {
+                    if v.stage != Some("Finishing") {
+                        v.stage = Some("Recognizing")
+                    }
+                }
+                Update::Failed(reason) => {
+                    v.capture = None;
+                    v.stage = None;
+                    self.status = reason;
+                    break;
+                }
+                Update::Done => {
+                    v.capture = None;
+                    v.stage = None;
+                    break;
+                }
+                Update::Commit(target, text) => {
+                    let delivered = v.capture == Some(target)
+                        && matches_target(
+                            target.generation,
+                            self.generation,
+                            self.session.active(),
+                            !self.session.allows_local_voice(),
+                        )
+                        && self
+                            .backend
+                            .as_mut()
+                            .is_some_and(|b| b.commit_for(target.generation, &text).is_ok());
+                    if !delivered {
+                        v.worker.defer(target, text);
+                        v.deferred.get_or_insert((target, Instant::now()));
+                        self.status = "Speech held · 60s".into();
+                    }
+                }
+            }
+        }
+        changed
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn setup_and_preview_never_record() {
+        assert_eq!(operation(false, false, false, true), Command::Settings);
+        assert_eq!(operation(true, true, false, true), Command::Preview);
+        assert_eq!(operation(false, true, false, false), Command::Denied);
+        assert_eq!(operation(false, true, true, true), Command::Stop);
+        assert_eq!(operation(false, true, false, true), Command::Start);
+    }
+    #[test]
+    fn stale_and_locked_targets_do_not_receive_voice() {
+        assert!(!matches_target(7, 8, true, false));
+        assert!(!matches_target(7, 7, true, true));
+        assert!(!matches_target(7, 7, false, false));
+        assert!(matches_target(7, 7, true, false));
+    }
+}

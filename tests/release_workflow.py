@@ -53,6 +53,30 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertNotIn("safetensors", commands)
         self.assertIn("gauss-asr", self.jobs["draft"]["steps"][-1]["run"])
 
+    def test_attribution_files_follow_vendor(self):
+        for name in ("LICENSE-APACHE", "NOTICE-GAUSS"):
+            vendor = Path("vendor/gpui_platform_linux", name)
+            self.assertGreater(vendor.stat().st_size, 0)
+            for path in ("scripts/install.sh", "scripts/uninstall.sh", "packaging/build.sh",
+                         "packaging/gauss.spec", "packaging/recipes.py"):
+                self.assertIn(name, Path(path).read_text(), path)
+
+    def test_native_target_gate(self):
+        build = self.jobs["build"]["steps"]
+        gate = next(step["run"] for step in build if step.get("name") == "Check native toolchain")
+        for machine, expected in [("x86_64", "x86_64"), ("aarch64", "aarch64"), ("aarch64", "x86_64")]:
+            script = f'uname() {{ echo {machine}; }}; rustc() {{ echo "host: {machine}-unknown-linux-gnu"; }}\n'
+            result = subprocess.run(["bash", "-euo", "pipefail", "-c", script + gate],
+                                    env=dict(os.environ, ARCH=expected))
+            self.assertEqual(result.returncode == 0, machine == expected)
+
+    def test_source_and_tool_locks(self):
+        build = self.jobs["build"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in build)
+        self.assertIn('tools/$tool/Cargo.lock', commands)
+        self.assertIn('readelf -h', commands)
+        self.assertIn('Cargo.lock', self.jobs["recipes"]["steps"][2]["run"])
+
     def test_native_runners_and_permissions(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
         runners = self.jobs["build"]["strategy"]["matrix"]["include"]

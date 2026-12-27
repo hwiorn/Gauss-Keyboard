@@ -51,3 +51,26 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## DEV4 · 외부 입력 규칙과 독립 대조
+
+이 단계는 위 목록 중 62개 배열을 추가했다고 주장하지 않는다. 사용자 또는 재배포 허가가 있는 제공자가 작성한 자료를 불러오는 **공통 엔진**을 추가했다. OHI 코드와 원본 키표는 사용하지 않는다. 예시는 직접 만든 시험 배열이며 OHI의 특정 배열이 아니다.
+
+```json
+{"id":"demo-old","sequences":[{"keys":"k","output":"ᄀ","after_vowel":"ᆨ"},{"keys":"a","output":"ᅡ"},{"keys":"aa","output":"ᆞ"}],"chords":[{"keys":"ka","output":"가"}]}
+```
+
+- LayoutPack::from_json은 256 KiB, 2,048개 규칙으로 제한한다. 중복 규칙·실행 지시·제어 문자·빈 입력 키를 거부한다. keys는 인쇄 가능한 공백 없는 ASCII 1~16개이며 output은 1~128 UTF-8 바이트다.
+- 순차 입력은 긴 키를 우선한다. 직전 규칙이 출력한 조합 자모에 따라 after_initial, after_vowel, after_final을 선택한다. 조합 중 ka → 가, kaa → ᄀᆞ처럼 긴 규칙이 앞 규칙을 대체할 수 있으므로 현재 조합 버퍼를 전달한다. [Unicode §3.12](https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/)의 현대 L/V/T만 음절로 합친다. 그 외는 조합형 자모열을 보존하며 고문헌 결자·렌더링은 검증하지 않았다.
+- 모아치기는 키 순서와 중복 keydown을 무시하고 마지막 키 해제 때 한 번 확정한다. 포커스 취소 시 ChordState::cancel을 호출해야 한다. 모아치기 약어 규칙이나 전용 키 자료는 별도 검증이 필요하다.
+
+### 대조 절차
+1. 외부 비교자는 최신 [OHI](https://ohi.pat.im/)의 URL, 관찰 시각, 배포판 식별자(또는 제공 파일 해시), 기본 QWERTY 배열과 조합 설정을 revision에 적는다. 각 사례는 빈 입력창에서 시작하여 가상의 테스트 문자열만 입력한다. Shift는 물리 키에 대응하는 ASCII 대문자·기호로 적는다. 모아치기는 chord=true로 기록한다. 출력 문자열은 NFC 등 정규화 없이 그대로 채집한다. Gauss 출력에서 기대값을 만들지 않는다.
+2. 독립 채집 데이터를 다음 형태로 로컬 파일에 둔다. 이 예시는 형식 설명용이고 OHI 실측값이 아니다.
+
+```json
+{"source":"self","revision":"handwritten","cases":[{"id":"demo-old","keys":"ak","chord":true,"expected":"가"},{"id":"demo-old","keys":"kaa","expected":"ᄀᆞ"}]}
+```
+
+3. GAUSS_OHI_EVIDENCE에 관찰 JSON 경로, GAUSS_OHI_PACK에 해당 외부 팩 경로(내장 배열만 시험하면 생략)를 지정해 cargo test --locked --test layouts_oracle을 실행한다. 미지원 ID, 미등록 모아치기, 불일치는 실패한다. 표시되는 숫자 목록은 Unicode 스칼라값이다.
+4. 환경 변수가 없을 때는 수작업 기준과 대조기 자체만 검증한다. 최신 OHI 실기 대조·터치 UI·옛한글 글꼴 검증을 통과했다는 뜻이 아니다.

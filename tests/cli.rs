@@ -265,3 +265,45 @@ fn coding_profile_keeps_identifiers_literal() {
     let result = headless(&["--profile", "terminal", "--type", "let keyName = 7;"]);
     assert_eq!(result.stdout, b"let keyName = 7;\n");
 }
+
+#[test]
+fn corrupt_model_import_fails_without_exposing_path() {
+    let d = tempfile::tempdir().unwrap();
+    let input = d.path().join("private-path");
+    std::fs::create_dir(&input).unwrap();
+    std::fs::write(input.join("model.safetensors"), b"bad").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_gauss-keyboard"))
+        .args(["--voice", "import-nano"])
+        .arg(input)
+        .env("XDG_DATA_HOME", d.path())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert!(error.contains("verification"));
+    assert!(!error.contains("private-path"));
+}
+
+#[test]
+fn layout_and_language_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("pack.json");
+    std::fs::write(&input, r#"{"id":"demo","sequences":[{"keys":"k","output":"ᄀ"},{"keys":"a","output":"ᅡ"}],"chords":[{"keys":"ka","output":"가"}]}"#).unwrap();
+    for mode in ["--compose-pack", "--chord-pack"] {
+        assert_eq!(
+            headless(&[mode, input.to_str().unwrap(), "ka"]).stdout,
+            "가\n".as_bytes()
+        );
+    }
+    assert!(headless(&["--export-pack", "fr"]).status.success());
+    assert!(!headless(&["--export-pack", "bad/name"]).status.success());
+}
+
+#[test]
+fn cancelled_install_does_not_access_missing_source() {
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    let error =
+        gauss_keyboard::model::install(Some(std::path::Path::new("/dev/null/missing")), &cancelled)
+            .unwrap_err();
+    assert!(error.contains("cancel"));
+}

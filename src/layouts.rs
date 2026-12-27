@@ -1,6 +1,8 @@
 //! Layout key sequences, kept for the current preedit only. The caller resets
 //! the preedit on commit. A vertical bar ends a phone multi-tap without a space.
 use crate::hangul::Composer;
+mod pack;
+pub use pack::{ChordState, LayoutPack};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {

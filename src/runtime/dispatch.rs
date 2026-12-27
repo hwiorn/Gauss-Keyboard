@@ -112,6 +112,11 @@ impl Session {
         sample: &mut String,
         pending: &mut String,
     ) -> Result<String, String> {
+        if self.locked() != self.locked {
+            self.blur();
+            pending.clear();
+            return Err("Session security state changed".into());
+        }
         if !self.active() {
             return Err("Waiting for a focused text field".into());
         }
@@ -171,7 +176,7 @@ impl Session {
             }
             SwitchLanguage => {
                 self.typing = Typing::default();
-                field.apply(self.set_korean(!self.korean))?;
+                field.apply(self.switch_language())?;
             }
             Key(k) if k == "Backspace" => {
                 if !self.typing.glide.is_empty() {
@@ -250,7 +255,15 @@ impl Session {
             other => {
                 let keys = match other {
                     Key(k) => vec![k],
-                    Chord(keys) if self.allows_macros() => keys,
+                    Chord(keys)
+                        if self.allows_macros()
+                            || (self.allows_manual_profile()
+                                && matches!(keys.as_slice(),[modifier,key] if
+                           (modifier.eq_ignore_ascii_case("ctrl") && key.eq_ignore_ascii_case("a"))
+                          || (modifier=="Shift" && matches!(key.as_str(),"Left"|"Right"|"Up"|"Down"|"Home"|"End")))) =>
+                    {
+                        keys
+                    }
                     Undo if !self.restricted() => vec!["Ctrl".into(), "z".into()],
                     _ => return Err("Action unavailable for this input field".into()),
                 };

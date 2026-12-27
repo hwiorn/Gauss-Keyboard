@@ -2,6 +2,7 @@ use std::{
     env,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
+    os::fd::AsRawFd,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
@@ -14,20 +15,39 @@ fn token(v: &str) -> bool {
         && !v.starts_with('.')
 }
 fn root() -> Result<PathBuf, String> {
-    env::var_os("XDG_DATA_HOME")
+    let dir = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| env::var_os("HOME").map(|v| PathBuf::from(v).join(".local/share")))
         .filter(|p| p.is_absolute())
         .map(|v| v.join("gauss/voice"))
-        .ok_or("No data directory".into())
+        .ok_or("No data directory")?;
+    for path in dir.ancestors().take(2) {
+        match fs::symlink_metadata(path) {
+            Ok(m) if !m.is_dir() => return Err("Invalid catalog path".into()),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err("Cannot check catalog path".into())
+            }
+            _ => {}
+        }
+    }
+    Ok(dir)
 }
 fn regular(path: &Path, max: u64) -> io::Result<File> {
-    let meta = fs::symlink_metadata(path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)?;
+    let meta = file.metadata()?;
     if !meta.is_file() || !(1..=max).contains(&meta.len()) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    File::open(path)
+    Ok(file)
+}
+pub(super) fn pinned(path: &Path) -> Result<(File, String), String> {
+    let file = regular(path, MAX_MODEL).map_err(|_| "Invalid model file")?;
+    let fd = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
+    Ok((file, fd))
 }
 fn atomic(path: &Path, mut reader: impl Read, limit: u64, replace: bool) -> io::Result<()> {
     let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
@@ -53,7 +73,19 @@ fn atomic(path: &Path, mut reader: impl Read, limit: u64, replace: bool) -> io::
     result
 }
 fn get(dir: &Path, id: &str) -> Result<(PathBuf, String), String> {
-    if !token(id) {
+    if let Some((name, lang)) = id.split_once('@') {
+        if name != crate::model::ID
+            || ![
+                "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+            ]
+            .contains(&lang)
+        {
+            return Err("Unsupported language".into());
+        }
+        let dir = crate::model::installed().ok_or("Install the verified Nano model first")?;
+        return Ok((dir.join(crate::model::FILE), lang.into()));
+    }
+    if !token(id) || id == crate::model::ID {
         return Err("Invalid model id".into());
     }
     let p = dir.join(format!("{id}.model"));
@@ -76,7 +108,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["status"] if !enabled => return Ok("disabled".into()),
-        ["install", id, lang, file] if token(id) && token(lang) => {
+        ["install", id, lang, file] if token(id) && token(lang) && *id != crate::model::ID => {
             fs::create_dir_all(&dir).map_err(|_| "Cannot create model directory")?;
             let path = dir.join(format!("{id}.model"));
             let source =
@@ -91,7 +123,15 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 .map_err(|_| "Installed, selection failed")?;
             return Ok(format!("ready: {id} {lang}"));
         }
-        ["select", id] => {
+        ["select", id] | ["select", id, _] if *id == crate::model::ID => {
+            let lang = args.get(2).copied().unwrap_or("ko");
+            let entry = format!("{id}@{lang}");
+            get(&dir, &entry)?;
+            fs::create_dir_all(&dir).map_err(|_| "Cannot create model directory")?;
+            atomic(&selected, entry.as_bytes(), 96, true).map_err(|_| "Cannot select model")?;
+            return Ok(format!("ready: {id} {lang}"));
+        }
+        ["select", id] if token(id) => {
             let (_, lang) = get(&dir, id)?;
             atomic(&selected, id.as_bytes(), 96, true).map_err(|_| "Cannot select model")?;
             return Ok(format!("ready: {id} {lang}"));
@@ -113,6 +153,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         Ok(_) => (),
     }
     let (model, lang) = get(&dir, &id)?;
+    let id = id.split_once('@').map_or(id.as_str(), |(name, _)| name);
     match args.as_slice() {
         ["status"] => Ok(format!("ready: {id} {lang}")),
         [mode @ ("pcm" | "record"), expected, source, runner, options @ ..]
@@ -168,11 +209,18 @@ fn run(
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Segment {
-    start: usize,
-    end: usize,
+pub(super) struct Segment {
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
-fn split(input: &[u8], runner: &str, model: &str) -> Result<Vec<Segment>, String> {
+pub(super) fn split(input: &[u8], runner: &str, model: &str) -> Result<Vec<Segment>, String> {
+    let _file;
+    let model = if model == "builtin" {
+        model
+    } else {
+        _file = pinned(Path::new(model))?;
+        _file.1.as_str()
+    };
     let raw = run(runner, &["--model", model], input, 16384, 40)?;
     let mut segments = Vec::new();
     let mut prev = 0;
@@ -219,7 +267,8 @@ fn recognize(
         }
         _ => return Err("Invalid VAD arguments".into()),
     };
-    let model = model.to_str().ok_or("Invalid model path")?;
+    let (_model_file, fd) = pinned(model)?;
+    let model = fd.as_str();
     let samples = if mode == "record" {
         let duration = source
             .parse::<u32>()
@@ -275,4 +324,19 @@ fn recognize(
         result.push(transcript.to_owned());
     }
     Ok(result.join(" "))
+}
+
+pub(super) fn selected() -> Result<(PathBuf, String), String> {
+    if !crate::settings::Settings::load()
+        .map_err(|_| "Invalid settings")?
+        .voice_enabled
+    {
+        return Err("Voice disabled".into());
+    }
+    let dir = root()?;
+    let mut id = String::new();
+    regular(&dir.join("selected"), 96)
+        .and_then(|f| f.take(97).read_to_string(&mut id))
+        .map_err(|_| "No selected model")?;
+    get(&dir, &id)
 }

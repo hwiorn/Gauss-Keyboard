@@ -1789,10 +1789,14 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "libc",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-misc",
  "wayland-server",
 ]
 
@@ -2114,8 +2118,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -5811,6 +5813,20 @@ dependencies = [
  "bitflags",
  "wayland-backend",
  "wayland-client",
+ "wayland-scanner",
+ "wayland-server",
+]
+
+[[package]]
+name = "wayland-protocols-misc"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e9567599ef23e09b8dad6e429e5738d4509dfc46b3b21f32841a304d16b29c8"
+dependencies = [
+ "bitflags",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wayland-scanner",
  "wayland-server",
 ]

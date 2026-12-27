@@ -15,9 +15,11 @@ use std::{
 const USAGE: &str = "Usage: gauss-keyboard <command>
   --keyboard | --settings   Open the keyboard or settings (gui feature)
   --preview                 Open a standalone keyboard preview (gui feature)
+  --export-pack ID | --compose-pack FILE keys | --chord-pack FILE keys
   --compose [layout] keys   dubeolsik (default), cheonjiin, naratgul, 3-90, 3-91, qwerty, dvorak, colemak, workman
   [--profile name] --type keys               Simulate a focused Korean text field locally
   [--profile name] [--pack file] --suggest text | --swipe keys
+  --voice download | import-nano DIRECTORY
   --voice status | install ID LANG MODEL_FILE | select ID
   --voice pcm LANG FILE ABSOLUTE_RUNNER | record LANG SECONDS ABSOLUTE_RUNNER
   --export-settings         Write settings backup to stdout
@@ -83,9 +85,36 @@ fn run(args: &[&str]) -> Result<Option<String>, String> {
                 "disabled"
             }
         ),
+        ["--voice", "download"] | ["--voice", "import-nano", _] => {
+            let source = args.get(2).map(Path::new);
+            gauss_keyboard::model::install(source, &std::sync::atomic::AtomicBool::new(false))?;
+            format!("installed: {}", gauss_keyboard::model::ID)
+        }
         ["--voice", rest @ ..] => gauss_keyboard::voice::cli(
             &rest.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>(),
         )?,
+        ["--export-pack", id] => String::from_utf8(
+            gauss_keyboard::language::export_builtin(id).map_err(|_| "Invalid language pack")?,
+        )
+        .map_err(|_| "Invalid language data")?,
+        ["--compose-pack" | "--chord-pack", file, keys] if printable(keys) => {
+            use std::io::Read;
+            let path = Path::new(file);
+            if !path.is_file() {
+                return Err("Invalid layout file".into());
+            }
+            let mut buf = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|f| f.take(262145).read_to_end(&mut buf))
+                .map_err(|_| "Cannot read layout file")?;
+            let pack = gauss_keyboard::layouts::LayoutPack::from_json(&buf)
+                .map_err(|_| "Invalid layout pack")?;
+            if args[0] == "--compose-pack" {
+                pack.compose(keys)
+            } else {
+                pack.compose_chord(keys).ok_or("Unknown chord")?
+            }
+        }
         ["--version"] => concat!("gauss-keyboard ", env!("CARGO_PKG_VERSION")).to_owned(),
         ["--diagnose"] => platform::diagnose().map_err(|err| format!("Wayland: {err}"))?,
         ["--keyboard"] | ["--settings"] | ["--preview"] => return desktop(args[0]).map(|_| None),

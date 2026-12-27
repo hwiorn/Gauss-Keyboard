@@ -6,6 +6,8 @@ License: MIT
 Source0: gauss-keyboard
 Source1: LICENSE
 Source3: THIRD_PARTY_NOTICES
+Source4: LICENSE-APACHE
+Source5: NOTICE-GAUSS
 Source2: io.github.hwiorn.GaussKeyboard.desktop
 %if %{gauss_gui}
 Requires: libwayland-client.so.0()(64bit)
@@ -26,6 +28,8 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_datadir}/licenses/%{name}/LICENSE
 install -Dm644 %{SOURCE2} %{buildroot}%{_datadir}/applications/io.github.hwiorn.GaussKeyboard.desktop
 %endif
 
+install -m644 %{SOURCE4} %{SOURCE5} %{buildroot}%{_datadir}/licenses/%{name}/
+
 %files
 %if %{gauss_gui}
 %{_datadir}/applications/io.github.hwiorn.GaussKeyboard.desktop
@@ -33,3 +37,5 @@ install -Dm644 %{SOURCE2} %{buildroot}%{_datadir}/applications/io.github.hwiorn.
 %{_bindir}/gauss-keyboard
 %license %{_datadir}/licenses/%{name}/LICENSE
 %license %{_datadir}/licenses/%{name}/THIRD_PARTY_NOTICES
+%license %{_datadir}/licenses/%{name}/LICENSE-APACHE
+%license %{_datadir}/licenses/%{name}/NOTICE-GAUSS

@@ -81,12 +81,18 @@ fn fbytes(xs: Vec<f32>) -> Vec<u8> {
 }
 
 pub fn pack(weights: &Path, tokenizer: &Path, output: &Path) -> Result<()> {
-    let tok = read_limited(tokenizer, 3_000_000)?;
+    ensure!(!output.try_exists()?, "output already exists");
+    let parent = output
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut stage = tempfile::NamedTempFile::new_in(parent).context("cannot stage model output")?;
+    let tok = read_limited(tokenizer, 3_000_000).context("cannot read tokenizer")?;
     ensure!(
         format!("{:x}", Sha256::digest(&tok)) == TOKENIZER,
         "tokenizer does not match pinned Nano revision"
     );
-    let source = read_limited(weights, 912_147_414)?;
+    let source = read_limited(weights, 912_147_414).context("cannot read Nano weights")?;
     ensure!(
         format!("{:x}", Sha256::digest(&source)) == CHECKPOINT,
         "weights do not match pinned Nano revision"
@@ -132,11 +138,17 @@ pub fn pack(weights: &Path, tokenizer: &Path, output: &Path) -> Result<()> {
     }
     let encoded = safetensors::serialize(views, None)?;
     verify_pack(&encoded)?;
-    let mut f = File::create_new(output)?;
-    if let Err(e) = f.write_all(&encoded).and_then(|()| f.sync_all()) {
-        std::fs::remove_file(output).context("cannot remove partial model")?;
-        return Err(e.into());
-    }
+    stage
+        .write_all(&encoded)
+        .context("cannot write model data")?;
+    stage
+        .as_file()
+        .sync_all()
+        .context("cannot sync model output")?;
+    stage
+        .persist_noclobber(output)
+        .map_err(|err| err.error)
+        .context("cannot publish model output")?;
     Ok(())
 }
 

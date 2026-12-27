@@ -1,0 +1,145 @@
+use super::system::*;
+use super::*;
+
+#[test]
+fn logind_only_explicit_active_user_is_trusted() {
+    let valid = "Active=yes\nLockedHint=no\nClass=user\nSeat=seat0\n";
+    assert_eq!(active_seat(valid), Some("seat0"));
+    for invalid in [
+        "".to_owned(),
+        valid.replace("Class=user", "Class=greeter"),
+        valid.replace("Active=yes", "Active=no"),
+        valid.replace("LockedHint=no", "LockedHint=yes"),
+        valid.replace("Seat=seat0", "Seat="),
+        valid.replace("LockedHint=no", ""),
+    ] {
+        assert!(active_seat(&invalid).is_none());
+    }
+}
+
+#[test]
+fn physical_filter_excludes_virtual_and_other_seats() {
+    let k = "E:ID_INPUT_KEYBOARD=1\nE:ID_BUS=usb\n";
+    assert!(is_keyboard(k, "seat0"));
+    assert!(!is_keyboard(k, "seat9"));
+    assert!(!is_keyboard("E:ID_INPUT_KEYBOARD=1\n", "seat0"));
+    assert!(!is_keyboard("E:ID_INPUT=1\nE:ID_BUS=usb", "seat0"));
+}
+
+#[test]
+fn unknown_is_private_and_no_manual_override_can_unlock() {
+    let mut s = Session::default();
+    s.update_desktop(false, false, Some(1), false, None, false);
+    assert!(s.restricted());
+    assert!(s.visible());
+    s.select_profile(Some("terminal"));
+    assert!(s.profile().coding);
+    assert!(!s.allows_cloud() && !s.allows_voice());
+    s.update_desktop(true, false, Some(1), false, None, false);
+    assert!(s.locked());
+    s.select_profile(Some("terminal"));
+    assert!(!s.profile().coding);
+    assert!(!s.allows_macros());
+    assert!(s.commit().commit.is_empty());
+    s.update_desktop(false, false, Some(2), false, Some("org.kde.konsole"), true);
+    assert!(!s.locked());
+    assert!(s.profile().coding);
+}
+
+#[test]
+fn language_switch_remembers_the_last_pair() {
+    let mut s = Session::new(Settings {
+        languages: vec!["ko".into(), "en".into(), "fr".into()],
+        ..Settings::default()
+    });
+    s.focus(1, "writer", "", false);
+    s.set_language("fr").unwrap();
+    assert_eq!(s.language(), "fr");
+    assert!(s.set_language("xx").is_err());
+    s.switch_language();
+    assert_eq!(s.language(), "ko");
+    s.switch_language();
+    assert_eq!(s.language(), "fr");
+}
+#[test]
+fn explicit_local_voice_requires_verified_seat_and_public_focus() {
+    let mut session = Session::new(Settings {
+        voice_enabled: true,
+        ..Default::default()
+    });
+    assert!(!session.allows_local_voice());
+    session.update_desktop(false, false, Some(2), false, None, false);
+    assert!(!session.allows_local_voice(), "No live logind sensor");
+    session.set_test_sensor(Some(false));
+    assert!(session.allows_local_voice());
+    assert!(session.restricted());
+    assert!(!session.allows_cloud() && !session.allows_voice());
+    session.update_desktop(false, false, Some(3), true, None, false);
+    assert!(
+        !session.allows_local_voice(),
+        "Unknown purpose and sensitive targets must refuse"
+    );
+    session.update_desktop(true, false, Some(2), false, None, false);
+    assert!(!session.allows_local_voice());
+    session.update_desktop(false, false, Some(4), false, None, false);
+    session.set_test_sensor(None);
+    assert!(!session.allows_local_voice());
+}
+#[test]
+fn unknown_app_can_choose_layout_but_cannot_unlock_personal_data() {
+    let mut settings = Settings::default();
+    let p = settings.profiles.get_mut("terminal").unwrap();
+    p.layout = "3-90".into();
+    p.cloud = true;
+    p.cloud_voice = true;
+    p.dictionary.push("private".into());
+    let mut s = Session::new(settings);
+    s.update_desktop(false, false, Some(1), false, None, false);
+    assert!(s.allows_manual_profile());
+    s.select_profile(Some("terminal"));
+    assert_eq!(s.profile().layout, "3-90");
+    assert!(
+        s.restricted()
+            && !s.allows_cloud()
+            && !s.allows_voice()
+            && !s.allows_clipboard()
+            && !s.allows_macros()
+    );
+    assert!(s.profile().dictionary.is_empty());
+    assert!(!s.profile().cloud);
+    s.update_desktop(false, false, Some(2), true, None, false);
+    assert!(!s.allows_manual_profile());
+    s.update_desktop(true, false, Some(3), false, None, false);
+    assert!(!s.allows_manual_profile());
+}
+
+#[test]
+fn explicit_selection_chord_does_not_authorize_macros() {
+    use crate::keyboard::Action::{Chord, Key};
+    let mut s = Session::default();
+    let mut sample = String::new();
+    let mut pending = String::new();
+    let select = Chord(vec!["Ctrl".into(), "a".into()]);
+    s.update_desktop(false, false, Some(42), false, None, false);
+    assert!(!s.allows_macros());
+    assert!(s
+        .dispatch(select.clone(), None, &mut sample, &mut pending)
+        .is_ok());
+    assert!(s
+        .dispatch(Key("Left".into()), None, &mut sample, &mut pending)
+        .is_ok());
+    assert!(s
+        .dispatch(
+            Chord(vec!["Ctrl".into(), "Enter".into()]),
+            None,
+            &mut sample,
+            &mut pending
+        )
+        .is_err());
+    s.update_desktop(false, false, Some(43), true, None, false);
+    assert!(s
+        .dispatch(select.clone(), None, &mut sample, &mut pending)
+        .is_err());
+    s.update_desktop(true, false, Some(44), false, None, false);
+    assert!(s.dispatch(select, None, &mut sample, &mut pending).is_err());
+}

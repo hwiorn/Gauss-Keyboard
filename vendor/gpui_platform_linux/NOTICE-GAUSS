@@ -1,0 +1,14 @@
+gpui_platform_linux 0.3.0 — Apache License 2.0 (see LICENSE-APACHE).
+Copyright 2022 - 2025 Zed Industries, Inc.
+The existing X11 clipboard code retains its Arboard contributors' attribution.
+
+Source: https://crates.io/api/v1/crates/gpui_platform_linux/0.3.0/download
+SHA-256: 661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51
+Upstream revision: 531fd5df2f7fb9c6f8406f885c5254dfa5755ba9, crates/gpui_platform_linux.
+Gauss retains only the normalized Cargo.toml, LICENSE-APACHE, and src tree.
+
+Gauss modified src/linux/wayland/client.rs to bind wl_touch when advertised,
+track the primary contact, and translate down/motion/up to GPUI mouse events.
+On cancellation or capability loss, release outside the surface rather than
+activating the pressed key. This does not provide independent multi-touch.
+Retain these notices and LICENSE-APACHE with redistributed binaries.

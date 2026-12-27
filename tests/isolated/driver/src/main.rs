@@ -53,20 +53,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (q_y, r_y) = match env::var("GAUSS_TEST_GEOMETRY").as_deref() {
         Ok("legacy") => (592., 624.),
         Ok("regression") => (592., 604.),
-        _ => (638., 638.),
+        _ => (624., 624.),
     };
-    for (x, y) in [
+    let typing = [
         (52., q_y),
         (194., 775.),
         (460., 673.),
         (762., 673.),
         (158., 673.),
         (324., r_y),
-        (762., 717.),
+        (762., 721.),
         (358., 673.),
         (460., 775.),
         (460., 673.),
-    ] {
+    ];
+    let editing = [
+        (52., 624.),
+        (142., 624.),
+        (860., 720.),
+        (232., 624.),
+        (258., 543.),
+        (57., 678.),
+        (324., 624.),
+    ];
+    let steps: &[(f64, f64)] = match env::var("GAUSS_TEST_GEOMETRY").as_deref() {
+        Ok("hide") => &[
+            (52., 624.),
+            (700., 485.),
+            (142., 624.),
+            (700., 485.),
+            (232., 624.),
+            (700., 485.),
+            (142., 624.),
+            (700., 485.),
+            (324., 624.),
+        ],
+        Ok("reopen") => &typing[..1],
+        Ok("touch") => {
+            // Let KWin advertise the transient seat before touching a key.
+            input.touch_down(0, 4., 464.);
+            input.touch_frame();
+            conn.roundtrip()?;
+            sleep(Duration::from_millis(400));
+            input.touch_up(0);
+            input.touch_frame();
+            conn.roundtrip()?;
+            sleep(Duration::from_millis(200));
+            input.touch_down(0, 52., 624.);
+            input.touch_frame();
+            conn.roundtrip()?;
+            sleep(Duration::from_millis(100));
+            input.touch_up(0);
+            input.touch_frame();
+            conn.roundtrip()?;
+            return Ok(());
+        }
+        Ok("edit" | "qt") => &editing,
+        _ => &typing,
+    };
+    for &(x, y) in steps {
         input.pointer_motion_absolute(x, y);
         conn.roundtrip()?;
         sleep(Duration::from_millis(150));

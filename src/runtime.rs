@@ -27,6 +27,10 @@ pub enum Correction {
 
 pub struct Session {
     settings: Settings,
+    monitor: Option<system::Monitor>,
+    unidentified: bool,
+    non_korean: String,
+    previous_language: String,
     profile: Profile,
     stamp: Stamp,
     target: Option<u64>,
@@ -55,6 +59,15 @@ impl Session {
     pub fn new(settings: Settings) -> Self {
         Self {
             korean: settings.languages.first().is_some_and(|v| v == "ko"),
+            monitor: None,
+            unidentified: false,
+            non_korean: settings
+                .languages
+                .iter()
+                .find(|v| v.as_str() != "ko")
+                .cloned()
+                .unwrap_or_else(|| "en".into()),
+            previous_language: String::new(),
             settings,
             profile: Profile::default(),
             stamp: Stamp {
@@ -92,9 +105,17 @@ impl Session {
         }
     }
 
+    pub fn allows_manual_profile(&self) -> bool {
+        self.active() && !self.sensitive && !self.locked()
+    }
+
     pub fn select_profile(&mut self, manual: Option<&str>) {
-        if !self.restricted() {
+        if self.allows_manual_profile() {
             self.profile = self.settings.profile(&self.app, &self.category, manual);
+            if self.unidentified {
+                self.profile.dictionary.clear();
+                self.profile.reset_access();
+            }
             let layout = Layout::parse(&self.profile.layout).unwrap_or(Layout::Dubeolsik);
             if self.layout != layout {
                 self.layout = layout;
@@ -107,6 +128,7 @@ impl Session {
 
     pub fn blur(&mut self) {
         self.target = None;
+        self.unidentified = false;
         self.sensitive = false;
         self.layout = Layout::Dubeolsik;
         self.composer = LayoutComposer::new(self.layout);
@@ -130,7 +152,7 @@ impl Session {
         self.target.is_some()
     }
     pub fn restricted(&self) -> bool {
-        !self.active() || self.locked || self.sensitive
+        !self.active() || self.locked() || self.sensitive || self.unidentified
     }
     pub fn profile(&self) -> &Profile {
         &self.profile
@@ -211,6 +233,13 @@ impl Session {
     pub fn replace_settings(&mut self, settings: Settings) {
         if self.settings.languages.first() != settings.languages.first() {
             self.korean = settings.languages.first().is_some_and(|v| v == "ko");
+            self.non_korean = settings
+                .languages
+                .iter()
+                .find(|v| v.as_str() != "ko")
+                .cloned()
+                .unwrap_or_else(|| "en".into());
+            self.previous_language.clear();
         }
         self.settings = settings;
         self.select_profile(None);
@@ -374,3 +403,8 @@ mod flow;
 
 mod dispatch;
 mod personal;
+
+#[cfg(test)]
+mod system_tests;
+
+mod system;

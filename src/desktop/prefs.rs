@@ -1,10 +1,17 @@
 use super::*;
-use crate::settings::LayoutKey;
+use crate::settings::{ContextScope, LayoutKey, Profile};
 use std::io;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 #[derive(Default)]
 pub(super) struct Prefs {
     tab: usize,
+    profile: String,
+    undo: Option<(String, Option<Profile>)>,
+    installing: Option<Arc<AtomicBool>>,
     index: usize,
     layout: String,
     include_dictionary: bool,
@@ -31,6 +38,30 @@ fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg)
 }
 impl Prefs {
+    pub(super) fn open_voice(&mut self) {
+        self.tab = 7;
+        self.confirm = None;
+    }
+    fn profile_id(&self) -> &str {
+        if self.profile.is_empty() {
+            "default"
+        } else {
+            &self.profile
+        }
+    }
+    fn remember(&mut self, s: &Settings) {
+        let name = self.profile_id().to_owned();
+        self.undo = Some((name.clone(), s.profiles.get(&name).cloned()));
+    }
+    fn undo_profile(&mut self, s: &mut Settings) -> io::Result<()> {
+        let (name, prev) = self.undo.take().ok_or_else(|| invalid("No profile edit"))?;
+        if let Some(prev) = prev {
+            s.profiles.insert(name, prev);
+        } else {
+            s.profiles.remove(&name);
+        }
+        Ok(())
+    }
     fn name(&self) -> &str {
         if self.layout.is_empty() {
             "custom"
@@ -115,6 +146,16 @@ enum Command {
     Tab(usize),
     Toggle(usize),
     Language(String),
+    ToggleLanguage(String),
+    EditProfile(String),
+    NewProfile,
+    Grant(usize),
+    SetScope(ContextScope),
+    UndoProfile,
+    Download,
+    ModelFolder,
+    SelectModel,
+    StopInstall,
     Manual(String),
     Theme(Option<bool>),
     Accent(&'static str),
@@ -168,10 +209,110 @@ impl Desktop {
             }
             Command::Language(id) => {
                 next.primary_language(id)?;
-                language = Some(id == "ko");
+                language = Some(id.clone());
+            }
+            Command::ToggleLanguage(id) => {
+                next.toggle_language(id)?;
+                language = next.languages.first().cloned();
+            }
+            Command::EditProfile(name) => {
+                self.prefs.profile = name.clone();
+                return Ok(format!("Editing {name}"));
+            }
+            Command::NewProfile => {
+                let name = paste()?.trim().to_owned();
+                if name.is_empty()
+                    || name.len() > 120
+                    || !name
+                        .chars()
+                        .all(|ch| ch.is_alphanumeric() || "_-.".contains(ch))
+                {
+                    return Err(invalid("Copy an app ID, e.g. org.kde.kate"));
+                }
+                self.prefs.profile = name.clone();
+                self.prefs.remember(&self.config);
+                next.profiles.entry(name).or_default();
+            }
+            Command::Grant(index) => {
+                self.prefs.remember(&self.config);
+                let profile = next
+                    .profiles
+                    .entry(self.prefs.profile_id().to_owned())
+                    .or_default();
+                let flag = match index {
+                    0 => &mut profile.cloud,
+                    1 => &mut profile.cloud_voice,
+                    2 => &mut profile.cloud_correction,
+                    _ => &mut profile.cloud_prediction,
+                };
+                *flag = !*flag;
+            }
+            Command::SetScope(scope) => {
+                self.prefs.remember(&self.config);
+                next.profiles
+                    .entry(self.prefs.profile_id().to_owned())
+                    .or_default()
+                    .context = *scope;
+            }
+            Command::UndoProfile => self.prefs.undo_profile(&mut next)?,
+            Command::StopInstall => {
+                if let Some(cancel) = &self.prefs.installing {
+                    cancel.store(true, Ordering::Release);
+                }
+                return Ok("Cancelling model operation".into());
+            }
+            Command::Download | Command::ModelFolder | Command::SelectModel => {
+                if self.preview || self.prefs.installing.is_some() {
+                    return Err(invalid("Not available in preview or during installation"));
+                }
+                let select = matches!(action, Command::SelectModel);
+                if !select && confirmed != Some(std::mem::discriminant(action)) {
+                    self.prefs.confirm = Some(std::mem::discriminant(action));
+                    return Ok("Repeat this action to confirm verified installation".into());
+                }
+                let source = if matches!(action, Command::ModelFolder) {
+                    let path = std::path::PathBuf::from(paste()?.trim());
+                    if !path.is_absolute() {
+                        return Err(invalid("Copy the absolute path of the model directory"));
+                    }
+                    Some(path)
+                } else {
+                    None
+                };
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.prefs.installing = Some(cancel.clone());
+                let model_language = next
+                    .languages
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "ko".into());
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            if select {
+                                crate::voice::cli(&[
+                                    "select".into(),
+                                    crate::model::ID.into(),
+                                    model_language,
+                                ])
+                            } else {
+                                crate::model::install(source.as_deref(), &cancel)
+                                    .map(|_| "Verified. Select the model to use it.".to_owned())
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |s, cx| {
+                        s.prefs.installing = None;
+                        s.status = result.unwrap_or_else(|err| format!("Model: {err}"));
+                        cx.notify();
+                    });
+                })
+                .detach();
+                return Ok("Verifying model…".into());
             }
             Command::Manual(name) => {
-                if !self.session.active() || self.session.restricted() {
+                if !self.session.allows_manual_profile() {
                     return Err(invalid("Select a non-sensitive text field first"));
                 }
                 self.session
@@ -214,10 +355,17 @@ impl Desktop {
                 return Ok(String::new());
             }
             Command::UseLayout(name) => {
-                if name != "default" && !next.layouts.contains_key(name) {
+                if name != "default"
+                    && crate::layouts::Layout::parse(name).is_none()
+                    && !next.layouts.contains_key(name)
+                {
                     return Err(invalid("Add a key before activating this layout"));
                 }
-                next.profiles.entry("default".into()).or_default().layout = name.clone();
+                self.prefs.remember(&self.config);
+                next.profiles
+                    .entry(self.prefs.profile_id().to_owned())
+                    .or_default()
+                    .layout = name.clone();
             }
             Command::Pick(i) => {
                 self.prefs.index = *i;
@@ -277,8 +425,8 @@ impl Desktop {
         self.config = next;
         self.prefs.index = index;
         self.apply();
-        if let Some(ko) = language.filter(|_| self.session.active() && !self.session.restricted()) {
-            let e = self.session.set_korean(ko);
+        if let Some(code) = language.filter(|_| self.session.allows_manual_profile()) {
+            let e = self.session.set_language(&code).map_err(io::Error::other)?;
             self.edit(e).map_err(io::Error::other)?;
         }
         Ok(if self.preview {
@@ -329,6 +477,8 @@ impl Desktop {
             "Theme",
             "Privacy",
             "Backup",
+            "Voice",
+            "Profiles",
         ]
         .iter()
         .enumerate()
@@ -368,7 +518,7 @@ impl Desktop {
                 }
                 panel = panel.child(toggles);
                 if p.tab == 0 {
-                    if self.session.active() && !self.session.restricted() {
+                    if self.session.allows_manual_profile() {
                         let mut profiles = row().child(button(
                             "Automatic".into(),
                             false,
@@ -394,9 +544,25 @@ impl Desktop {
                 }
             }
             1 => {
+                let mut active = row();
+                for name in ["ko", "en", "fr", "it", "es", "pt", "de"] {
+                    let enabled = c.languages.iter().any(|l| l == name);
+                    active = active.child(button(
+                        format!(
+                            "{} {}",
+                            if enabled { "✓" } else { "+" },
+                            name.to_uppercase()
+                        ),
+                        enabled,
+                        Command::ToggleLanguage(name.into()),
+                    ));
+                }
+                panel = panel
+                    .child("Enabled languages · first two switch with a tap")
+                    .child(active);
                 let mut choices = row();
                 for id in &c.languages {
-                    if matches!(id.as_str(), "ko" | "en") {
+                    if matches!(id.as_str(), "ko" | "en" | "fr" | "it" | "es" | "pt" | "de") {
                         choices = choices.child(button(
                             id.to_uppercase(),
                             c.languages.first() == Some(id),
@@ -404,12 +570,29 @@ impl Desktop {
                         ));
                     }
                 }
-                let selected = &c.profile("", "", None).layout;
+                let selected = &c.profile("", "", Some(p.profile_id())).layout;
                 let mut layouts = row().child(button(
                     "Standard".into(),
                     selected == "default",
                     Command::UseLayout("default".into()),
                 ));
+                for name in [
+                    "dubeolsik",
+                    "cheonjiin",
+                    "naratgul",
+                    "3-90",
+                    "3-91",
+                    "qwerty",
+                    "dvorak",
+                    "colemak",
+                    "workman",
+                ] {
+                    layouts = layouts.child(button(
+                        name.into(),
+                        selected == name,
+                        Command::UseLayout(name.into()),
+                    ));
+                }
                 for name in c.layouts.keys().filter(|n| n.as_str() != "default") {
                     layouts = layouts.child(button(
                         name.clone(),
@@ -420,7 +603,7 @@ impl Desktop {
                 panel = panel
                     .child("Primary language")
                     .child(choices)
-                    .child("Default profile layout")
+                    .child(format!("Layout for {}", p.profile_id()))
                     .child(layouts);
             }
             2 => {
@@ -552,8 +735,96 @@ impl Desktop {
                             )),
                     );
             }
+            7 => {
+                panel =
+                    panel.child("Cohere Transcribe 2 Nano · installation never starts recording");
+                if p.installing.is_some() {
+                    panel =
+                        panel.child(button("Cancel install".into(), false, Command::StopInstall));
+                } else {
+                    panel = panel
+                        .child("To import, copy the absolute path to the offline model folder.")
+                        .child(
+                            row()
+                                .child(button(
+                                    "Download and verify".into(),
+                                    false,
+                                    Command::Download,
+                                ))
+                                .child(button("Import folder".into(), false, Command::ModelFolder))
+                                .child(button(
+                                    "Select verified Nano".into(),
+                                    false,
+                                    Command::SelectModel,
+                                )),
+                        );
+                }
+            }
+            8 => {
+                let mut ids = row().child(button(
+                    "Add copied app ID".into(),
+                    false,
+                    Command::NewProfile,
+                ));
+                for name in std::iter::once("default").chain(
+                    c.profiles
+                        .keys()
+                        .map(String::as_str)
+                        .filter(|n| *n != "default"),
+                ) {
+                    ids = ids.child(button(
+                        name.into(),
+                        p.profile_id() == name,
+                        Command::EditProfile(name.into()),
+                    ));
+                }
+                let profile = c.profile("", "", Some(p.profile_id()));
+                let mut grants = row();
+                for (idx, (label, on)) in [
+                    ("Cloud master", profile.cloud),
+                    ("Voice", profile.cloud_voice),
+                    ("Correction", profile.cloud_correction),
+                    ("Prediction", profile.cloud_prediction),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    grants = grants.child(button(
+                        format!("{label}: {}", if on { "ON" } else { "OFF" }),
+                        on,
+                        Command::Grant(idx),
+                    ));
+                }
+                let mut scopes = row();
+                for scope in [
+                    ContextScope::None,
+                    ContextScope::Selection,
+                    ContextScope::Nearby,
+                    ContextScope::Full,
+                ] {
+                    scopes = scopes.child(button(
+                        format!("{scope:?}"),
+                        profile.context == scope,
+                        Command::SetScope(scope),
+                    ));
+                }
+                panel = panel
+                    .child(ids)
+                    .child("External processing permissions · master and feature must both be ON")
+                    .child(grants)
+                    .child("Context limit · Full includes all available field text")
+                    .child(scopes);
+                if p.undo.is_some() {
+                    panel = panel.child(button(
+                        "Undo last profile edit".into(),
+                        false,
+                        Command::UndoProfile,
+                    ));
+                }
+            }
             _ => {
                 panel = panel
+                    .child("No API keys, recent emoji or external permissions are exported.")
                     .child("Export replaces the backup. Restore replaces current settings.")
                     .child(
                         Settings::backup_path()
@@ -603,5 +874,17 @@ mod tests {
         assert_eq!(c.preview_key("custom", 0, "tap"), Some("z"));
         prefs.edit_key(&mut c, Change::Remove, None).unwrap();
         assert_eq!(c.preview_key("custom", 0, "tap"), Some("a"));
+    }
+    #[test]
+    fn profile_restore_and_voice_navigation() {
+        let mut prefs = Prefs::default();
+        let mut s = Settings::default();
+        prefs.open_voice();
+        assert_eq!(prefs.tab, 7);
+        prefs.profile = "terminal".into();
+        prefs.remember(&s);
+        s.profiles.remove("terminal");
+        prefs.undo_profile(&mut s).unwrap();
+        assert!(s.profiles["terminal"].coding);
     }
 }

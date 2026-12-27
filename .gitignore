@@ -2,3 +2,4 @@ target/
 /.omnia/
 /handoff/
 __pycache__/
+/.worktrees/

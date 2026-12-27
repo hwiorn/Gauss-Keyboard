@@ -12,6 +12,9 @@ files=(gauss-keyboard)
 if [[ -f "$dir/LICENSE" || -f "$dir/THIRD_PARTY_NOTICES" ]]; then
     files+=(LICENSE THIRD_PARTY_NOTICES)
 fi
+if [[ -f "$dir/LICENSE-APACHE" || -f "$dir/NOTICE-GAUSS" ]]; then
+    files+=(LICENSE-APACHE NOTICE-GAUSS)
+fi
 (cd "$dir" && sha256sum "${files[@]}" | cmp - sha256)
 if [[ -e "$dir/desktop.sha256" ]]; then
     desktop="$prefix/share/applications/io.github.hwiorn.GaussKeyboard.desktop"

@@ -135,7 +135,7 @@ fn preedit_serial_keys_and_utf8_deletion_are_wire_requests() {
     ime.preedit("한").unwrap();
     ime.commit("한").unwrap();
     ime.key(14).unwrap();
-    ime.chord(&["Ctrl".into(), "C".into()]).unwrap();
+    assert!(ime.chord(&["Ctrl".into(), "A".into()]).is_err());
     let edits = server.edits();
     assert!(
         matches!(&edits[..],[
@@ -145,8 +145,6 @@ fn preedit_serial_keys_and_utf8_deletion_are_wire_requests() {
         Edit::CommitString{serial:71,text:c},
         Edit::Keysym{serial:71,sym:0xff08,state:1,modifiers:0,..},
         Edit::Keysym{serial:71,sym:0xff08,state:0,modifiers:0,..},
-        Edit::Keysym{serial:71,sym:99,state:1,modifiers:1,..},
-        Edit::Keysym{serial:71,sym:99,state:0,modifiers:1,..},
     ] if a=="ㅎ" && a==ca && b=="한" && b==cb && c=="한"),
         "{edits:?}"
     );

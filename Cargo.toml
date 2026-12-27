@@ -6,6 +6,10 @@ license = "MIT"
 publish = false
 
 [dependencies]
+libc = "0.2"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+sha2 = "0.11"
+tempfile = "3"
 wayland-client = "=0.31.15"
 wayland-protocols = { version = "0.32", features = ["unstable", "client"] }
 serde = { version = "1", features = ["derive"] }
@@ -18,5 +22,9 @@ gui = ["dep:gpui", "dep:gpui_platform"]
 gui-tests = ["gui", "gpui/test-support", "gpui_platform/test-support"]
 
 [dev-dependencies]
+wayland-protocols-misc = { version = "0.3", features = ["server"] }
 wayland-server = "0.31"
 wayland-protocols = { version = "0.32", features = ["unstable", "server"] }
+
+[patch.crates-io]
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }

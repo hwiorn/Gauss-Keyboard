@@ -1,4 +1,5 @@
 //! GPUI surfaces for an active Wayland IME, isolated preview and settings.
+mod dictation;
 mod prefs;
 use crate::{
     backend::Backend,
@@ -102,6 +103,8 @@ struct Desktop {
     settings: bool,
     preview: bool,
     menu: bool,
+    picker: bool,
+    voice: dictation::Dictation,
     status: String,
     sample: String,
     pending: String,
@@ -130,6 +133,8 @@ impl Desktop {
             settings,
             preview,
             menu: false,
+            picker: false,
+            voice: Default::default(),
             status: String::new(),
             sample: String::new(),
             pending: String::new(),
@@ -139,6 +144,9 @@ impl Desktop {
         };
         ui.apply();
         if ui.backend.is_some() {
+            if let Err(e) = ui.session.monitor_desktop() {
+                ui.status = e;
+            }
             if let Err(e) = ui.session.enable_personal() {
                 ui.status = e;
             }
@@ -154,11 +162,15 @@ impl Desktop {
                             Ok(true) => cx.notify(),
                             Ok(false) => {}
                             Err(e) => {
+                                s.voice.clear();
                                 s.session.blur();
                                 s.backend = None;
                                 s.status = e;
                                 cx.notify();
                             }
+                        }
+                        if s.update_voice() {
+                            cx.notify();
                         }
                         s.backend.is_some()
                     })
@@ -174,6 +186,10 @@ impl Desktop {
     }
     fn apply(&mut self) {
         self.session.replace_settings(self.config.clone());
+        if !self.config.voice_enabled {
+            self.voice.clear();
+        }
+        self.keyboard.configure_gestures(&self.config.gestures);
         self.keyboard.show_functions = self.config.show_functions;
         self.keyboard.show_suggestions = self.config.show_suggestions && !self.session.restricted();
         self.sync_layout();
@@ -203,24 +219,18 @@ impl Desktop {
             return Ok(false);
         };
         b.poll()?;
-        if self.generation == b.generation()
-            && self.session.active() == b.active()
-            && (!b.active() || self.session.restricted() == b.sensitive())
-        {
+        if !self.session.sync_desktop(b) {
             return Ok(false);
         }
         self.generation = b.generation();
-        let active = b.active();
-        let sensitive = b.sensitive();
-        self.session.blur();
-        self.cancel();
+        if self.session.locked() {
+            self.voice.clear();
+        }
         self.keyboard.suggestions.clear();
-        self.down = None;
         self.pending.clear();
         self.status.clear();
-        if active {
-            self.session.focus(self.generation, "", "", sensitive);
-        }
+        self.menu = false;
+        self.picker = false;
         self.keyboard.show_suggestions = self.config.show_suggestions && !self.session.restricted();
         self.sync_layout();
         Ok(true)
@@ -254,6 +264,10 @@ impl Desktop {
     }
     fn send(&mut self, a: KeyAction) -> Result<(), String> {
         use KeyAction::*;
+        if matches!(a, ShowLanguages) {
+            self.picker = !self.picker;
+            return Ok(());
+        }
         if matches!(a, ShowLayouts) {
             self.menu = !self.menu;
             return Ok(());
@@ -356,7 +370,7 @@ impl Render for Desktop {
             .gap(px(8.))
             .bg(rgb(if dark { 0x0a1530 } else { 0xf0eeec }))
             .text_color(rgb(if dark { 0xffffff } else { 0x1a1a1a }));
-        let lang = if self.session.is_korean() { "KO" } else { "EN" };
+        let lang = self.session.language().to_uppercase();
         let caption = if self.settings {
             "Gauss   /   Settings".to_owned()
         } else if self.preview {
@@ -383,6 +397,79 @@ impl Render for Desktop {
                         self.status.clone()
                     }),
             );
+        if (self.backend.is_some() || self.preview) && self.config.voice_enabled && !self.settings {
+            let title = self.voice.stage().unwrap_or("Mic");
+            bar = bar.child(
+                keycap(
+                    1100,
+                    title.to_owned(),
+                    self.voice.busy(),
+                    dark,
+                    if self.voice.busy() { 0x793400 } else { accent },
+                )
+                .debug_selector(|| "voice-button".into())
+                .h_full()
+                .px_3()
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if let Err(e) = s.microphone() {
+                        s.status = e;
+                    }
+                    cx.notify();
+                })),
+            );
+            if self.voice.busy() || self.voice.has_recovery() {
+                bar = bar.child(
+                    keycap(1101, "Cancel".into(), false, dark, accent)
+                        .h_full()
+                        .px_3()
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.voice.clear();
+                            s.status.clear();
+                            cx.notify();
+                        })),
+                );
+            }
+            if self.voice.has_recovery() && !self.voice.busy() {
+                bar = bar.child(
+                    keycap(1102, "Recover".into(), false, dark, accent)
+                        .h_full()
+                        .px_3()
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if let Err(e) = s.recover_voice() {
+                                s.status = e;
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        if self.backend.is_some() && !self.settings && !self.voice.busy() {
+            bar = bar.child(
+                keycap(
+                    1103,
+                    if self.session.visible() {
+                        "Hide"
+                    } else {
+                        "Show"
+                    }
+                    .into(),
+                    false,
+                    dark,
+                    accent,
+                )
+                .h_full()
+                .px_3()
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if s.session.visible() {
+                        s.session.hide();
+                        s.cancel();
+                    } else {
+                        s.session.show();
+                    }
+                    cx.notify();
+                })),
+            );
+        }
         if self.preview {
             bar = bar.child(
                 keycap(1000, "Clear".into(), false, dark, accent)
@@ -430,6 +517,44 @@ impl Render for Desktop {
         root = root.child(bar);
         if self.settings {
             return root.child(self.preferences(dark, accent, cx));
+        }
+        if self.backend.is_some() && !self.session.visible() {
+            return root;
+        }
+        if self.picker {
+            let mut choices = div().flex().flex_wrap().gap_2();
+            for (i, code) in self.config.languages.iter().enumerate() {
+                let name = code.clone();
+                choices = choices.child(
+                    keycap(
+                        1200 + i,
+                        code.to_uppercase(),
+                        self.session.language() == code,
+                        dark,
+                        accent,
+                    )
+                    .h(px(48.))
+                    .px_4()
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let result = s
+                            .poll()
+                            .and_then(|changed| {
+                                if changed {
+                                    Err("Input target changed".into())
+                                } else {
+                                    s.session.set_language(&name)
+                                }
+                            })
+                            .and_then(|edit| s.edit(edit));
+                        if let Err(e) = result {
+                            s.status = e;
+                        }
+                        s.picker = false;
+                        cx.notify();
+                    })),
+                );
+            }
+            return root.child(choices);
         }
         if self.menu {
             let mut modes = div().flex().flex_wrap().gap_2();
@@ -501,6 +626,11 @@ impl Render for Desktop {
                     }
                     s.status.clear();
                     s.down = Some((Instant::now(), s.generation));
+                    s.keyboard.set_touch_context(
+                        "display",
+                        s.session.language(),
+                        s.preview || s.session.restricted(),
+                    );
                     s.pointer.down(
                         &s.keyboard,
                         w,
@@ -646,6 +776,33 @@ mod interaction {
         }
         view.read_with(cx, |v, _| {
             assert_eq!(v.keyboard.mode, super::LayoutMode::Split)
+        });
+    }
+
+    #[cfg(feature = "gui-tests")]
+    #[gpui::test]
+    fn preview_mic_is_inert(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            Desktop::new(
+                false,
+                true,
+                Settings {
+                    voice_enabled: true,
+                    ..Default::default()
+                },
+                None,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("voice-button").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.status, "Preview · No microphone");
+            assert!(!v.voice.busy());
+            assert!(v.backend.is_none());
+            assert!(v.sample.is_empty());
         });
     }
 }

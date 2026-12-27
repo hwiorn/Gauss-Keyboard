@@ -54,6 +54,64 @@ pub struct Profile {
     pub voice_model: String,
     pub voice_style: String,
     pub cloud: bool,
+    pub cloud_voice: bool,
+    pub cloud_prediction: bool,
+    pub cloud_correction: bool,
+    pub context: ContextScope,
+}
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContextScope {
+    #[default]
+    None,
+    Selection,
+    Nearby,
+    Full,
+}
+
+impl Profile {
+    pub fn allows(&self, feature: crate::voice::Feature) -> bool {
+        use crate::voice::Feature::*;
+        self.cloud
+            && match feature {
+                Voice => self.cloud_voice,
+                Correction => self.cloud_correction,
+                Prediction => self.cloud_prediction,
+            }
+    }
+    pub fn policy(&self, app: &str) -> crate::voice::Policy {
+        use crate::voice::{Feature, Policy, Provider, Rule, Scope};
+        let mut policy = Policy::default();
+        for feature in [Feature::Voice, Feature::Correction, Feature::Prediction] {
+            let consent = self.allows(feature);
+            policy.set(
+                feature,
+                app,
+                Rule {
+                    provider: if consent {
+                        Provider::Byok
+                    } else {
+                        Provider::Local
+                    },
+                    consent,
+                    scope: match self.context {
+                        ContextScope::None => Scope::None,
+                        ContextScope::Selection => Scope::Selection,
+                        ContextScope::Nearby => Scope::Nearby,
+                        ContextScope::Full => Scope::Full,
+                    },
+                    allow_full: self.context == ContextScope::Full,
+                },
+            );
+        }
+        policy
+    }
+    pub(crate) fn reset_access(&mut self) {
+        self.cloud = false;
+        self.cloud_voice = false;
+        self.cloud_prediction = false;
+        self.cloud_correction = false;
+        self.context = ContextScope::None;
+    }
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -66,6 +124,10 @@ impl Default for Profile {
             voice_model: "cohere-transcribe-2.0-nano".into(),
             voice_style: "literal".into(),
             cloud: false,
+            cloud_voice: false,
+            cloud_prediction: false,
+            cloud_correction: false,
+            context: ContextScope::None,
         }
     }
 }
@@ -217,6 +279,19 @@ impl Settings {
         }
         Ok(())
     }
+    pub fn toggle_language(&mut self, language: &str) -> io::Result<()> {
+        if let Some(index) = self.languages.iter().position(|l| l == language) {
+            if self.languages.len() == 1 {
+                return Err(invalid("Keep one enabled language"));
+            }
+            self.languages.remove(index);
+        } else if matches!(language, "en" | "ko" | "fr" | "es" | "de" | "pt" | "it") {
+            self.languages.push(language.to_owned());
+        } else {
+            return Err(invalid("Unsupported language"));
+        }
+        Ok(())
+    }
     pub fn primary_language(&mut self, language: &str) -> io::Result<()> {
         let index = self
             .languages
@@ -265,8 +340,8 @@ impl Settings {
         next.clipboard_enabled &= self.clipboard_enabled;
         next.voice_enabled &= self.voice_enabled;
         next.shortcuts_enabled &= self.shortcuts_enabled;
-        for (id, profile) in &mut next.profiles {
-            profile.cloud &= self.profiles.get(id).is_some_and(|p| p.cloud);
+        for profile in next.profiles.values_mut() {
+            profile.reset_access();
         }
         *self = next;
         Ok(())
@@ -349,6 +424,9 @@ impl Settings {
     pub fn backup_without_dictionary(&self) -> io::Result<String> {
         let mut out = self.clone();
         out.recent_emoji.clear();
+        for profile in out.profiles.values_mut() {
+            profile.reset_access();
+        }
         out.dictionary.clear();
         for profile in out.profiles.values_mut() {
             profile.dictionary.clear();
@@ -379,6 +457,9 @@ impl Settings {
     pub fn backup(&self) -> io::Result<String> {
         let mut out = self.clone();
         out.recent_emoji.clear();
+        for profile in out.profiles.values_mut() {
+            profile.reset_access();
+        }
         out.encoded()
     }
     pub fn restore(json: &str) -> io::Result<Self> {
@@ -388,7 +469,13 @@ impl Settings {
     }
     pub fn install_extension(&mut self, data: &str) -> io::Result<()> {
         let pack: Extension = parse(data)?;
-        if pack.profiles.values().any(|p| p.cloud) {
+        if pack.profiles.values().any(|p| {
+            p.cloud
+                || p.cloud_voice
+                || p.cloud_prediction
+                || p.cloud_correction
+                || p.context != ContextScope::None
+        }) {
             return Err(invalid("extension cannot enable cloud access"));
         }
         let mut next = self.clone();

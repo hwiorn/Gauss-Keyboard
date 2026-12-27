@@ -1,9 +1,11 @@
 //! UI-independent keyboard geometry and gesture interpretation.
 #[path = "keyboard/pointer.rs"]
 mod pointer;
+#[path = "keyboard/touch.rs"]
+mod touch;
 use crate::settings::LayoutKey;
 pub use pointer::Pointer;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
 pub enum LayoutMode {
@@ -31,6 +33,7 @@ pub enum Action {
     Chord(Vec<String>),
     SelectSuggestion(String),
     ShowLayouts,
+    ShowLanguages,
     PreviewDelete(usize),
     DeleteWords(usize),
     SwitchLanguage,
@@ -153,6 +156,8 @@ pub struct Keyboard {
     pub trackpad: bool,
     panels: [Panel; 2],
     custom: Vec<LayoutKey>,
+    calibration: touch::Calibration,
+    flick_map: BTreeMap<String, String>,
     held: BTreeSet<String>,
     once: BTreeSet<String>,
     locked: BTreeSet<String>,
@@ -182,6 +187,8 @@ impl Default for Keyboard {
                 Panel::new(0.57, 0.28, 0.43, 0.72),
             ],
             custom: vec![],
+            calibration: Default::default(),
+            flick_map: Default::default(),
             held: BTreeSet::new(),
             once: BTreeSet::new(),
             locked: BTreeSet::new(),
@@ -192,6 +199,30 @@ impl Default for Keyboard {
 }
 
 impl Keyboard {
+    pub fn configure_gestures(&mut self, settings: &BTreeMap<String, String>) {
+        self.space_gesture = match settings.get("space").map(String::as_str) {
+            Some("language") => SpaceGesture::Language,
+            Some("disabled") => SpaceGesture::Disabled,
+            _ => SpaceGesture::Cursor,
+        };
+        self.flick_enabled = !matches!(
+            settings.get("flick").map(String::as_str),
+            Some("off" | "disabled")
+        );
+        self.flick_map = settings
+            .iter()
+            .filter_map(|(k, v)| {
+                let key = k.strip_prefix("flick.")?;
+                (printable(key) && !v.is_empty() && !v.contains(char::is_control))
+                    .then(|| (key.to_owned(), v.clone()))
+            })
+            .collect();
+    }
+    pub fn panel(&self, right: bool) -> (f32, f32, f32, f32) {
+        let p = self.panels[right as usize];
+        (p.x, p.y, p.w, p.h)
+    }
+
     pub fn set_custom_layout(&mut self, layout: &[LayoutKey]) {
         if self.custom != layout {
             self.reset_input();
@@ -379,10 +410,9 @@ impl Keyboard {
     }
 
     pub fn hit_test(&self, width: f32, height: f32, x: f32, y: f32) -> Option<String> {
-        self.keys(width, height)
-            .into_iter()
-            .find(|p| x >= p.x && x < p.x + p.width && y >= p.y && y < p.y + p.height)
-            .map(|p| p.label)
+        let keys = self.keys(width, height);
+        self.locate(&keys, width, height, x, y)
+            .map(|i| keys[i].label.clone())
     }
 
     pub fn reset_input(&mut self) {
@@ -519,6 +549,8 @@ impl Keyboard {
     pub fn long_press(&mut self, key: &str) -> Vec<Action> {
         match key {
             "Mode" => vec![Action::ShowLayouts],
+            "Lang" => vec![Action::ShowLanguages],
+            "Backspace" => vec![Action::Undo],
             "Space" => {
                 self.trackpad = true;
                 vec![]
@@ -530,7 +562,13 @@ impl Keyboard {
     }
 
     pub fn flick_up(&mut self, key: &str) -> Vec<Action> {
-        if self.flick_enabled && symbol(key).is_some() {
+        if !self.flick_enabled {
+            return vec![];
+        }
+        if let Some(text) = self.flick_map.get(key) {
+            return vec![Action::Text(text.clone())];
+        }
+        if symbol(key).is_some() {
             self.long_press(key)
         } else {
             vec![]
@@ -776,4 +814,54 @@ fn suggestions_keep_typing_geometry() {
             before
         );
     }
+}
+
+#[test]
+fn calibrated_taps_keep_layout_fixed_and_ignore_private_contexts() {
+    let mut k = Keyboard::default();
+    let keys = k.keys(1000., 500.);
+    let q = keys.iter().find(|p| p.label == "q").unwrap();
+    let y = q.y + q.height * 0.5;
+    let tap = |k: &mut Keyboard, x: f32| {
+        let mut p = Pointer::default();
+        p.down(k, 1000., 500., x, y, 10);
+        p.up(k, x, y, 90)
+    };
+    k.set_touch_context("panel", "ko", false);
+    for _ in 0..10 {
+        assert_eq!(tap(&mut k, 62.), [Action::Text("q".into())]);
+    }
+    assert_eq!(tap(&mut k, 104.), [Action::Text("q".into())]);
+    assert_eq!(k.keys(1000., 500.), keys);
+    k.set_touch_context("panel", "ko", true);
+    for _ in 0..20 {
+        assert_eq!(tap(&mut k, 104.), [Action::Text("w".into())]);
+    }
+    k.set_touch_context("panel", "en", false);
+    assert_eq!(tap(&mut k, 104.), [Action::Text("w".into())]);
+    k.set_touch_context("other", "ko", false);
+    assert_eq!(tap(&mut k, 104.), [Action::Text("w".into())]);
+    k.set_touch_context("panel", "ko", false);
+    assert_eq!(tap(&mut k, 104.), [Action::Text("q".into())]);
+    k.reset_calibration();
+    assert_eq!(tap(&mut k, 104.), [Action::Text("w".into())]);
+}
+
+#[test]
+fn mapped_gestures_languages_and_undo() {
+    let mut k = Keyboard::default();
+    k.configure_gestures(
+        &[
+            ("space".into(), "language".into()),
+            ("flick.q".into(), "~".into()),
+        ]
+        .into(),
+    );
+    assert_eq!(k.flick_up("q"), [Action::Text("~".into())]);
+    assert_eq!(k.space_drag(2, 0, false), [Action::SwitchLanguage]);
+    k.configure_gestures(&[("flick".into(), "off".into())].into());
+    assert!(k.flick_up("q").is_empty());
+    assert_eq!(k.tap("Lang"), [Action::SwitchLanguage]);
+    assert_eq!(k.long_press("Lang"), [Action::ShowLanguages]);
+    assert_eq!(k.long_press("Backspace"), [Action::Undo]);
 }

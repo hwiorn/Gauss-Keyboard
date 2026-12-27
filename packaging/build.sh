@@ -29,12 +29,13 @@ mkdir -p "$out"
 name=gauss-keyboard-linux-$arch
 mkdir "$stage/portable"
 cp "$binary" "$stage/portable/gauss-keyboard"
-cp LICENSE packaging/THIRD_PARTY_NOTICES scripts/install.sh scripts/uninstall.sh "packaging/$desktop" "$stage/portable/"
+cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES scripts/install.sh scripts/uninstall.sh "packaging/$desktop" "$stage/portable/"
 tar -czf "$out/$name.tar.gz" -C "$stage/portable" .
 deb="$stage/deb"
 install -Dm755 "$binary" "$deb/usr/bin/gauss-keyboard"
 install -Dm644 LICENSE "$deb/usr/share/doc/gauss-keyboard/copyright"
 cat packaging/THIRD_PARTY_NOTICES >> "$deb/usr/share/doc/gauss-keyboard/copyright"
+install -m644 vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} "$deb/usr/share/doc/gauss-keyboard/"
 mkdir -p "$deb/DEBIAN" "$stage/debian"
 touch "$stage/debian/control"
 depends=$(cd "$stage" && dpkg-shlibdeps -O -e"$deb/usr/bin/gauss-keyboard" | sed -n 's/^shlibs:Depends=//p')
@@ -58,7 +59,7 @@ artifacts=("$name.tar.gz" "$name.deb")
 if [[ "$formats" == all ]]; then
     mkdir -p "$stage/SOURCES"
     cp "$binary" "$stage/SOURCES/gauss-keyboard"
-    cp LICENSE packaging/THIRD_PARTY_NOTICES "packaging/$desktop" "$stage/SOURCES/"
+    cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES "packaging/$desktop" "$stage/SOURCES/"
     rpmbuild -bb --define "gauss_gui $gui" --define "_topdir $stage" --define "gauss_version $version" packaging/gauss.spec
     cp "$stage/RPMS/$arch/gauss-keyboard-$version-1.$arch.rpm" "$out/$name.rpm"
     artifacts+=("$name.rpm")

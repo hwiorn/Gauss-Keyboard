@@ -1,11 +1,13 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
+mod catalogue;
 mod storage;
+pub use catalogue::{catalogue, export_builtin, Locale};
 use std::io::{self, Read};
 use std::path::Path;
 use storage::{Counts, Transitions};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Pack {
     language: String,
@@ -19,8 +21,7 @@ struct Pack {
 #[derive(Clone, Debug)]
 struct Candidate {
     frequency: u32,
-    keys: String,
-    path: Vec<char>,
+    paths: BTreeMap<String, Vec<char>>,
 }
 
 #[derive(Clone, Debug)]
@@ -46,6 +47,22 @@ impl Default for LanguageEngine {
         for (word, freq) in training.words {
             engine.add(&word, freq, None);
         }
+        for locale in catalogue() {
+            let pack = locale.pack();
+            for (word, frequency) in pack.words {
+                let freq = engine
+                    .words
+                    .get(&word)
+                    .map_or(frequency, |entry| entry.frequency);
+                engine.add(&word, freq, pack.keys.get(&word));
+            }
+            for (word, next) in pack.bigrams {
+                let row = engine.follows.entry(word).or_default();
+                for (w, n) in next {
+                    row.entry(w).or_insert(n);
+                }
+            }
+        }
         engine
     }
 }
@@ -55,9 +72,11 @@ const PACK_LIMIT: u64 = 8 * 1024 * 1024;
 fn valid(word: &str) -> bool {
     !word.is_empty()
         && word.chars().count() <= 64
-        && word
-            .chars()
-            .all(|ch| ch.is_alphabetic() || matches!(ch, '-' | '\'' | '’'))
+        && word.chars().all(|ch| {
+            ch.is_alphabetic()
+                || matches!(ch,'ฺ'|'่'..='๎'|'ั'|'ิ'..='ู')
+                || matches!(ch, '-' | '\'' | '’')
+        })
         && word.chars().any(char::is_alphabetic)
 }
 
@@ -66,16 +85,24 @@ fn bad_pack() -> io::Error {
 }
 
 impl LanguageEngine {
+    pub fn empty() -> Self {
+        Self {
+            words: BTreeMap::new(),
+            follows: Transitions::new(),
+            personal: Counts::default(),
+        }
+    }
     fn add(&mut self, word: &str, frequency: u32, keys: Option<&String>) {
         let seq = keys.map_or_else(|| physical(word), |s| s.to_lowercase());
-        self.words.insert(
-            word.to_lowercase(),
-            Candidate {
+        let entry = self
+            .words
+            .entry(word.to_lowercase())
+            .or_insert_with(|| Candidate {
                 frequency,
-                path: trace(&seq),
-                keys: seq,
-            },
-        );
+                paths: BTreeMap::new(),
+            });
+        entry.frequency = frequency;
+        entry.paths.insert(seq.clone(), trace(&seq));
     }
 
     /// JSON: {"language":"fr","words":{"bonjour":90},"keys":{"bonjour":"bonjour"}}.
@@ -111,10 +138,12 @@ impl LanguageEngine {
             || pack.words.is_empty()
             || self.words.len() + pack.words.len() > 100_000
             || pack.words.iter().any(|(word, f)| !valid(word) || *f == 0)
-            || pack
-                .keys
-                .iter()
-                .any(|(word, key)| !pack.words.contains_key(word) || !valid(key))
+            || pack.keys.iter().any(|(word, key)| {
+                !pack.words.contains_key(word)
+                    || key.is_empty()
+                    || key.chars().count() > 256
+                    || key.chars().any(|c| c.is_control() || c.is_whitespace())
+            })
         {
             return Err(bad_pack());
         }
@@ -174,9 +203,9 @@ impl LanguageEngine {
                 0
             } else if word.starts_with(&last) {
                 0
-            } else if entry.keys == key {
+            } else if entry.paths.contains_key(&key) {
                 1
-            } else if entry.keys.starts_with(&key) {
+            } else if entry.paths.keys().any(|k| k.starts_with(&key)) {
                 3
             } else if last.len() >= 3 && single_edit(&last, word) {
                 4
@@ -264,14 +293,20 @@ impl LanguageEngine {
         let path = trace(&physical(keys));
         let mut scores = Vec::new();
         for (word, entry) in &self.words {
-            if entry.path.first() != path.first() || entry.path.last() != path.last() {
-                continue;
-            }
             let allowance = path.len() / 3;
-            if entry.path.len().abs_diff(path.len()) > allowance {
+            let Some(edits) = entry
+                .paths
+                .values()
+                .filter(|candidate| {
+                    candidate.first() == path.first()
+                        && candidate.last() == path.last()
+                        && candidate.len().abs_diff(path.len()) <= allowance
+                })
+                .map(|candidate| distance(candidate, &path))
+                .min()
+            else {
                 continue;
-            }
-            let edits = distance(&entry.path, &path);
+            };
             if edits <= allowance {
                 let freq = entry
                     .frequency

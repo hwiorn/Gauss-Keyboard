@@ -1,4 +1,4 @@
-//! Wayland input-method-v1. No keyboard grabs, global key injection or focus changes.
+//! Wayland input-method-v1 and v2. No keyboard grabs, global key injection or focus changes.
 use std::{io::ErrorKind, time::Instant};
 use wayland_client::{
     backend::WaylandError, protocol::wl_registry, Connection, Dispatch, EventQueue, QueueHandle,
@@ -8,11 +8,29 @@ use wayland_protocols::wp::input_method::zv1::client::{
     zwp_input_method_v1::{self as ime, ZwpInputMethodV1 as Method},
 };
 
+mod v2;
+#[derive(PartialEq, Clone)]
+enum Endpoint {
+    V1(Context),
+    V2(wayland_protocols_misc::zwp_input_method_v2::client::zwp_input_method_v2::ZwpInputMethodV2),
+}
+impl Endpoint {
+    fn commit_string(&self, serial: u32, text: String) {
+        match self {
+            Self::V1(ctx) => ctx.commit_string(serial, text),
+            Self::V2(ctx) => {
+                ctx.commit_string(text);
+                ctx.commit(serial);
+            }
+        }
+    }
+}
 struct Focus<T> {
     current: Option<T>,
     serial: u32,
     generation: u64,
     sensitive: bool,
+    terminal: bool,
     before_cursor: Option<String>,
 }
 impl<T> Default for Focus<T> {
@@ -22,6 +40,7 @@ impl<T> Default for Focus<T> {
             serial: 0,
             generation: 0,
             sensitive: true,
+            terminal: false,
             before_cursor: None,
         }
     }
@@ -29,6 +48,7 @@ impl<T> Default for Focus<T> {
 impl<T: PartialEq> Focus<T> {
     fn activate(&mut self, id: T) {
         self.current = Some(id);
+        self.terminal = false;
         self.serial = 0;
         self.sensitive = true;
         self.before_cursor = None;
@@ -58,6 +78,7 @@ impl<T: PartialEq> Focus<T> {
             // text-input-v1: exclude hidden/sensitive hints, password (8), and unknown values.
             const PUBLIC_HINTS: u32 = 0x3f | 0x100 | 0x200;
             let sensitive = hint & !PUBLIC_HINTS != 0 || !matches!(purpose, 0..=7 | 9..=12);
+            self.terminal = purpose == 12;
             if self.sensitive != sensitive {
                 self.reset(id);
                 self.sensitive = sensitive;
@@ -76,7 +97,8 @@ impl<T: PartialEq> Focus<T> {
 #[derive(Default)]
 struct State {
     method: Option<(u32, Method)>,
-    focus: Focus<Context>,
+    focus: Focus<Endpoint>,
+    v2: v2::V2,
 }
 impl Dispatch<wl_registry::WlRegistry, ()> for State {
     fn event(
@@ -92,7 +114,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 name,
                 interface,
                 version,
-            } if interface == "zwp_input_method_v1" && version >= 1 && state.method.is_none() => {
+            } if interface == "zwp_input_method_v1"
+                && version >= 1
+                && state.method.is_none()
+                && state.v2.method.is_none() =>
+            {
                 state.method = Some((name, registry.bind(name, 1, q, ())));
             }
             wl_registry::Event::GlobalRemove { name }
@@ -103,6 +129,20 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                     state.focus.deactivate(id);
                 }
             }
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if version >= 1 => match interface.as_str() {
+                "zwp_input_method_manager_v2" => {
+                    state.v2.manager.get_or_insert(name);
+                }
+                "wl_seat" => {
+                    state.v2.seat.get_or_insert(name);
+                }
+                _ => {}
+            },
+            wl_registry::Event::GlobalRemove { name } => state.v2.removed(name),
             _ => {}
         }
     }
@@ -122,10 +162,10 @@ impl Dispatch<Method, ()> for State {
                 if state.method.as_ref().is_some_and(|(_, m)| m == method) =>
             {
                 id.modifiers_map(b"Control\0Shift\0Mod1\0Mod4\0".to_vec());
-                state.focus.activate(id);
+                state.focus.activate(Endpoint::V1(id));
             }
             ime::Event::Deactivate { context } => {
-                state.focus.deactivate(context.clone());
+                state.focus.deactivate(Endpoint::V1(context.clone()));
                 context.destroy();
             }
             _ => {}
@@ -141,6 +181,7 @@ impl Dispatch<Context, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        let id = &Endpoint::V1(id.clone());
         match event {
             ctx::Event::CommitState { serial } => state.focus.serial(id.clone(), serial),
             ctx::Event::Reset => state.focus.reset(id.clone()),
@@ -175,16 +216,19 @@ impl Backend {
     }
     pub fn from_connection(conn: Connection) -> Result<Self, String> {
         let mut queue = conn.new_event_queue();
-        let _registry = conn.display().get_registry(&queue.handle(), ());
+        let registry = conn.display().get_registry(&queue.handle(), ());
         let mut state = State::default();
         // Discover the method, then surface compositor rejection of the bind.
-        for _ in 0..2 {
+        for pass in 0..2 {
+            if pass == 1 && state.method.is_none() {
+                state.v2.register(&registry, &queue.handle())?;
+            }
             queue
                 .roundtrip(&mut state)
                 .map_err(|e| format!("Wayland IME registration: {e}"))?;
         }
-        if state.method.is_none() {
-            return Err("zwp_input_method_v1 not advertised to this client".into());
+        if state.v2.unavailable || (state.method.is_none() && state.v2.method.is_none()) {
+            return Err("Wayland input method unavailable".into());
         }
         Ok(Self {
             conn,
@@ -196,8 +240,11 @@ impl Backend {
     pub fn active(&self) -> bool {
         self.state.focus.current.is_some()
     }
+    pub fn terminal(&self) -> bool {
+        self.active() && !self.sensitive() && self.state.focus.terminal
+    }
     pub fn sensitive(&self) -> bool {
-        self.state.focus.sensitive
+        self.state.focus.sensitive || self.state.v2.transitioning()
     }
     pub fn generation(&self) -> u64 {
         self.state.focus.generation
@@ -222,7 +269,9 @@ impl Backend {
         self.queue
             .dispatch_pending(&mut self.state)
             .map_err(|e| format!("Wayland dispatch: {e}"))?;
-        if self.state.method.is_none() {
+        if self.state.v2.unavailable
+            || (self.state.method.is_none() && self.state.v2.method.is_none())
+        {
             return Err("Wayland input method removed".into());
         }
         Ok(())
@@ -233,16 +282,32 @@ impl Backend {
             .inspect_err(|_| self.invalidate())
             .map_err(|e| format!("Wayland flush: {e}"))
     }
-    fn target(&mut self) -> Result<(&Context, u32), String> {
+    fn ensure_ready(&self) -> Result<(), String> {
+        if self.state.v2.transitioning() {
+            return Err("Wayland input state awaiting done".into());
+        }
+        Ok(())
+    }
+    fn target(&mut self) -> Result<(&Endpoint, u32), String> {
         let generation = self.generation();
         self.poll()?;
+        self.ensure_ready()?;
         self.state.focus.target(generation)
     }
     pub fn preedit(&mut self, text: &str) -> Result<(), String> {
         check_text(text)?;
         let (ctx, serial) = self.target()?;
-        ctx.preedit_cursor(text.len() as i32);
-        ctx.preedit_string(serial, text.into(), text.into());
+        let end = text.len() as i32;
+        match ctx {
+            Endpoint::V1(ctx) => {
+                ctx.preedit_cursor(end);
+                ctx.preedit_string(serial, text.into(), text.into());
+            }
+            Endpoint::V2(ctx) => {
+                ctx.set_preedit_string(text.into(), end, end);
+                ctx.commit(serial);
+            }
+        }
         self.flush()
     }
     pub fn commit(&mut self, text: &str) -> Result<(), String> {
@@ -256,6 +321,7 @@ impl Backend {
     pub fn commit_for(&mut self, generation: u64, text: &str) -> Result<(), String> {
         check_text(text)?;
         self.poll()?;
+        self.ensure_ready()?;
         let focus = &self.state.focus;
         let (ctx, serial) = focus.target(generation)?;
         if focus.sensitive {
@@ -268,6 +334,9 @@ impl Backend {
 
     /// Preview a whitespace-delimited suffix without losing trailing spaces.
     pub fn word_before(&self, count: usize) -> Option<&str> {
+        if self.sensitive() {
+            return None;
+        }
         let before = self.state.focus.before_cursor.as_deref()?;
         let mut prefix = before;
         for _ in 0..count {
@@ -284,6 +353,7 @@ impl Backend {
         check_text(expected)?;
         let generation = self.generation();
         self.poll()?;
+        self.ensure_ready()?;
         let focus = &self.state.focus;
         let (ctx, serial) = focus.target(generation)?;
         if expected.is_empty()
@@ -297,8 +367,16 @@ impl Backend {
         }
         // v1 applies the byte-range deletion together with the following commit.
         let bytes = expected.len() as u32;
-        ctx.delete_surrounding_text(-(bytes as i32), bytes);
-        ctx.commit_string(serial, String::new());
+        match ctx {
+            Endpoint::V1(ctx) => {
+                ctx.delete_surrounding_text(-(bytes as i32), bytes);
+                ctx.commit_string(serial, String::new());
+            }
+            Endpoint::V2(ctx) => {
+                ctx.delete_surrounding_text(bytes, 0);
+                ctx.commit(serial);
+            }
+        }
         self.state.focus.before_cursor = None;
         self.flush()
     }
@@ -313,8 +391,26 @@ impl Backend {
     fn send_symbol(&mut self, sym: u32, mods: u32) -> Result<(), String> {
         let time = self.started.elapsed().as_millis() as u32;
         let (ctx, serial) = self.target()?;
-        ctx.keysym(serial, time, sym, 1, mods);
-        ctx.keysym(serial, time, sym, 0, mods);
+        let Endpoint::V1(ctx) = ctx else {
+            if sym == 0xff08 && mods == 0 {
+                let last = self
+                    .state
+                    .focus
+                    .before_cursor
+                    .as_ref()
+                    .and_then(|t| t.chars().next_back())
+                    .ok_or("No surrounding text for Backspace")?;
+                return self.delete_before(&last.to_string());
+            }
+            return Err("This input method does not support key events or shortcuts".into());
+        };
+        // KWin strips modifiers on text-input-v3 but not v2. The IME cannot
+        // distinguish the target protocol; never inject an unintended bare key.
+        if mods != 0 {
+            return Err("Cannot guarantee shortcut delivery to this Wayland target".into());
+        }
+        ctx.keysym(serial, time, sym, 1, 0);
+        ctx.keysym(serial, time, sym, 0, 0);
         self.state.focus.before_cursor = None;
         self.flush()
     }

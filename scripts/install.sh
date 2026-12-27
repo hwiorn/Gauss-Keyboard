@@ -29,17 +29,17 @@ fi
 mkdir "$dir"
 rollback() {
     if [[ -L "$link" && "$(readlink "$link")" == "$dir/gauss-keyboard" ]]; then rm "$link"; fi
-    rm -f "$dir/LICENSE" "$dir/THIRD_PARTY_NOTICES" "$dir/desktop" "$dir/desktop.sha256" "$dir/gauss-keyboard" "$dir/sha256"
+    rm -f "$dir/LICENSE-APACHE" "$dir/NOTICE-GAUSS" "$dir/LICENSE" "$dir/THIRD_PARTY_NOTICES" "$dir/desktop" "$dir/desktop.sha256" "$dir/gauss-keyboard" "$dir/sha256"
     rmdir "$dir"
 }
 trap rollback EXIT
 install -m 755 "$binary" "$dir/gauss-keyboard"
 if [[ -f "$here/THIRD_PARTY_NOTICES" ]]; then
-    cp "$here/LICENSE" "$here/THIRD_PARTY_NOTICES" "$dir/"
+    cp "$here/LICENSE-APACHE" "$here/NOTICE-GAUSS" "$here/LICENSE" "$here/THIRD_PARTY_NOTICES" "$dir/"
 else
-    cp "$here/../LICENSE" "$here/../packaging/THIRD_PARTY_NOTICES" "$dir/"
+    cp "$here/../vendor/gpui_platform_linux/"{LICENSE-APACHE,NOTICE-GAUSS} "$here/../LICENSE" "$here/../packaging/THIRD_PARTY_NOTICES" "$dir/"
 fi
-(cd "$dir" && sha256sum gauss-keyboard LICENSE THIRD_PARTY_NOTICES > sha256)
+(cd "$dir" && sha256sum gauss-keyboard LICENSE THIRD_PARTY_NOTICES LICENSE-APACHE NOTICE-GAUSS > sha256)
 ln -sT "$dir/gauss-keyboard" "$link"
 if "$gui"; then
     if [[ -f "$here/io.github.hwiorn.GaussKeyboard.desktop" ]]; then

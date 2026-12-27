@@ -22,11 +22,6 @@ struct Stroke {
     panel: Option<(bool, Panel)>,
 }
 
-fn locate(keys: &[Key], x: f32, y: f32) -> Option<usize> {
-    keys.iter()
-        .position(|p| x >= p.x && x < p.x + p.width && y >= p.y && y < p.y + p.height)
-}
-
 fn letter(key: &Key) -> bool {
     !key.suggestion && key.label.len() == 1 && key.label.as_bytes()[0].is_ascii_lowercase()
 }
@@ -34,7 +29,7 @@ fn letter(key: &Key) -> bool {
 impl Pointer {
     pub fn down(&mut self, k: &Keyboard, width: f32, height: f32, x: f32, y: f32, now_ms: u64) {
         let keys = k.keys(width, height);
-        self.0 = locate(&keys, x, y).map(|origin| {
+        self.0 = k.locate(&keys, width, height, x, y).map(|origin| {
             let key = &keys[origin];
             let right = x >= width * 0.5;
             let panel = (k.mode == LayoutMode::Split
@@ -120,7 +115,7 @@ impl Pointer {
                 }
             }
             _ if !s.path.is_empty() && s.moved => {
-                if let Some(i) = locate(&s.keys, x, y) {
+                if let Some(i) = k.locate(&s.keys, s.width, s.height, x, y) {
                     let to = &s.keys[i];
                     if letter(to) && !s.path.ends_with(&to.label) && s.path.len() < 256 {
                         s.path.push_str(&to.label);
@@ -138,7 +133,7 @@ impl Pointer {
             return actions;
         };
         let key = &s.keys[s.origin];
-        let end = locate(&s.keys, x, y);
+        let end = k.locate(&s.keys, s.width, s.height, x, y);
         if s.handled {
             if key.label == "Backspace" {
                 actions.extend(k.finish_delete(false));
@@ -184,6 +179,9 @@ impl Pointer {
             }
         }
         if end == Some(s.origin) {
+            if !s.moved {
+                k.learn(key, s.width, s.height, s.x, s.y);
+            }
             k.activate(key)
         } else {
             vec![]

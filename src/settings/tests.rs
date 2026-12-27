@@ -171,3 +171,45 @@ fn editor_changes_data_and_backup_never_enables_new_permissions() {
     fs::remove_file(&path).unwrap();
     assert!(dst.import_file(&path, false).is_err());
 }
+#[test]
+fn enabled_pair_and_individual_policy() {
+    use crate::voice::{Context, Feature, Provider};
+    let mut s = Settings::default();
+    s.toggle_language("fr").unwrap();
+    s.primary_language("fr").unwrap();
+    assert_eq!(&s.languages[..2], ["fr", "ko"]);
+    s.toggle_language("ko").unwrap();
+    s.toggle_language("en").unwrap();
+    assert!(s.toggle_language("fr").is_err());
+    let p = s.profiles.get_mut("terminal").unwrap();
+    p.cloud = true;
+    p.cloud_prediction = true;
+    p.context = ContextScope::Full;
+    let policy = p.policy("terminal");
+    let fields = Context {
+        full: Some("text"),
+        ..Default::default()
+    };
+    assert_eq!(
+        policy
+            .plan(Feature::Prediction, "terminal", false, &fields)
+            .unwrap(),
+        (Provider::Byok, Some("text"))
+    );
+    assert_eq!(
+        policy
+            .plan(Feature::Voice, "terminal", false, &fields)
+            .unwrap()
+            .0,
+        Provider::Local
+    );
+    assert!(policy
+        .plan(Feature::Prediction, "terminal", true, &fields)
+        .is_err());
+    let backup = Settings::restore(&s.backup().unwrap()).unwrap();
+    assert!(!backup.profiles["terminal"].cloud_prediction);
+    assert_eq!(backup.profiles["terminal"].context, ContextScope::None);
+    assert!(s
+        .install_extension(r#"{"profiles":{"app":{"cloud_voice":true}}}"#)
+        .is_err());
+}

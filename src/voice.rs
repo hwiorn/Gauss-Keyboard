@@ -472,3 +472,6 @@ mod tests;
 
 mod local;
 pub use local::cli;
+
+mod worker;
+pub use worker::{selected_model_ready, Update, Worker};

@@ -34,6 +34,11 @@ jobs:
             version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
             [[ "$GITHUB_REF_NAME" == "v$version" ]]
           fi
+      - name: Check native toolchain
+        shell: bash
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          rustc -vV | grep -Fx "host: $ARCH-unknown-linux-gnu"
       - name: Install build and packaging tools
         run: |
           sudo apt-get update
@@ -43,13 +48,18 @@ jobs:
       - name: Test and build natively
         shell: bash
         run: |
-          test "$(uname -m)" = "$ARCH"
           cargo test --workspace --locked --release --features gui
           cargo build --release --locked --features gui --bin gauss-keyboard
       - name: Package and verify
         shell: bash
         run: |
           /usr/bin/python3 tests/release_workflow.py
+          case "$ARCH" in
+            aarch64) machine='AArch64' ;;
+            x86_64) machine='Advanced Micro Devices X86-64' ;;
+            *) exit 1 ;;
+          esac
+          LC_ALL=C readelf -h target/release/gauss-keyboard | grep -F "$machine"
           export GAUSS_REQUIRE_GUI=1
           desktop-file-validate packaging/*.desktop
           /usr/bin/python3 tests/packaging.py
@@ -69,8 +79,9 @@ jobs:
             cargo test --offline --locked --release --manifest-path "$manifest"
             cargo build --offline --locked --release --manifest-path "$manifest" --bin "$tool"
             test -s "tools/$tool/THIRD_PARTY_NOTICES"
+            test -s "tools/$tool/Cargo.lock"
             archive="$tool-linux-$ARCH.tar.gz"
-            tar -czf "dist/$archive" LICENSE -C "tools/$tool" THIRD_PARTY_NOTICES -C target/release "$tool"
+            tar -czf "dist/$archive" LICENSE -C "tools/$tool" THIRD_PARTY_NOTICES Cargo.lock -C target/release "$tool"
             (cd dist && sha256sum "$archive" > "$archive.sha256" && sha256sum -c "$archive.sha256")
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -100,6 +111,9 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           git archive --format tar.gz --prefix="gauss-keyboard-$version/" HEAD -o "dist/gauss-keyboard-$version-source.tar.gz"
+          for lock in Cargo.lock tools/gauss-asr/Cargo.lock tools/gauss-vad/Cargo.lock; do
+            tar -xOf "dist/gauss-keyboard-$version-source.tar.gz" "gauss-keyboard-$version/$lock" | cmp - "$lock"
+          done
           python3 packaging/recipes.py "$GITHUB_REF_NAME" dist
           cd dist
           ruby -c gauss-keyboard.rb

@@ -121,3 +121,26 @@ echo '{{"start":{second},"end":4}}'
         }
     }
 }
+
+#[test]
+fn official_model_id_cannot_be_shadowed_by_local_file() {
+    let f = Fixture::new("model-reserved");
+    assert!(!f
+        .run(&["install", "cohere-transcribe-2.0-nano", "ko", "model"])
+        .status
+        .success());
+    assert!(!f
+        .run(&["select", "cohere-transcribe-2.0-nano", "zz"])
+        .status
+        .success());
+}
+
+#[test]
+fn linked_catalog_directory_refused() {
+    let f = Fixture::new("unsafe-dir");
+    fs::create_dir(f.0.join("gauss")).unwrap();
+    fs::create_dir(f.0.join("outside")).unwrap();
+    symlink(f.0.join("outside"), f.0.join("gauss/voice")).unwrap();
+    assert!(!f.run(&["install", "model", "ko", "model"]).status.success());
+    assert!(!f.0.join("outside/model.model").exists());
+}
