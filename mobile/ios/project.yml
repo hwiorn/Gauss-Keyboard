@@ -46,9 +46,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gausskeyboard.app.keyboard
         INFOPLIST_FILE: GaussKeyboardExtension/Info.plist
-        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/GaussMobileFFI.xcframework/ios-arm64/Headers"
-        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/GaussMobileFFI.xcframework/ios-arm64"
-        OTHER_LDFLAGS: "$(inherited) -lgauss_mobile_ffi"
     dependencies:
       - framework: GaussMobileFFI.xcframework
         embed: false
