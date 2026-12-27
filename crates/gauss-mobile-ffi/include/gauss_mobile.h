@@ -1,0 +1,55 @@
+#ifndef GAUSS_MOBILE_H
+#define GAUSS_MOBILE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct GaussMobileEngine GaussMobileEngine;
+
+/** Create a new Gauss mobile keyboard engine. Caller owns the pointer and must free with gauss_mobile_free. */
+GaussMobileEngine *gauss_mobile_new(void);
+
+/** Free an engine created by gauss_mobile_new. Safe to call with NULL. */
+void gauss_mobile_free(GaussMobileEngine *ptr);
+
+/** Switch active locale (e.g. "ko", "en", "ja", "fr", "de", "pinyin"). Returns true on success. */
+bool gauss_mobile_set_locale(GaussMobileEngine *ptr, const char *locale_utf8);
+
+/** Mark current input field as sensitive/password/no-personalized-learning. Disables LM expansion & suggestions. */
+void gauss_mobile_set_sensitive(GaussMobileEngine *ptr, bool is_sensitive);
+
+/** Set semantic field category (e.g. "text", "url", "email", "number", "terminal"). */
+void gauss_mobile_set_category(GaussMobileEngine *ptr, const char *category_utf8);
+
+/**
+ * Resolve a touch tap at (x, y) in a keyboard viewport (width x height) using
+ * per-key EMA calibration and dynamic invisible hit-target expansion.
+ * Returns a newly allocated UTF-8 JSON string: {"commit":"...","preedit":"...","backspace":false,"suggestions":[...]}
+ * Caller must free the returned string with gauss_mobile_string_free.
+ */
+char *gauss_mobile_tap(GaussMobileEngine *ptr, float x, float y, float width, float height);
+
+/** Feed a logical key string (e.g. "g", "k", " ", "a"). Returns JSON string; free with gauss_mobile_string_free. */
+char *gauss_mobile_key(GaussMobileEngine *ptr, const char *key_utf8);
+
+/** Handle Backspace. Returns JSON string; free with gauss_mobile_string_free. */
+char *gauss_mobile_backspace(GaussMobileEngine *ptr);
+
+/** Flush and commit any active preedit. Returns JSON string; free with gauss_mobile_string_free. */
+char *gauss_mobile_commit(GaussMobileEngine *ptr);
+
+/** Reset transient composition state (e.g. on cursor jump or field blur). */
+void gauss_mobile_reset(GaussMobileEngine *ptr);
+
+/** Free a string returned by gauss_mobile_* functions. Safe to call with NULL. */
+void gauss_mobile_string_free(char *str_ptr);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* GAUSS_MOBILE_H */

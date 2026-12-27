@@ -1,0 +1,4 @@
+module GaussMobileFFI {
+    header "../../../crates/gauss-mobile-ffi/include/gauss_mobile.h"
+    export *
+}

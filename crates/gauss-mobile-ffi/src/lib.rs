@@ -1,0 +1,336 @@
+//! Pure-Rust panic-safe C-ABI mobile core for iOS (UIInputViewController) and
+//! Android (InputMethodService). Zero GPUI, zero Wayland, zero X11, zero C++.
+use gauss_keyboard::{
+    keyboard::Keyboard,
+    runtime::{Edit, Session},
+    settings::Settings,
+};
+use serde::Serialize;
+use std::{
+    ffi::{c_char, CStr, CString},
+    panic::{catch_unwind, AssertUnwindSafe},
+    ptr,
+};
+
+#[derive(Serialize)]
+struct MobileEvent {
+    commit: String,
+    preedit: String,
+    backspace: bool,
+    suggestions: Vec<String>,
+}
+
+pub struct GaussMobileEngine {
+    session: Session,
+    keyboard: Keyboard,
+    locale: String,
+    category: String,
+    sensitive: bool,
+    focus_id: u64,
+    latin_prefix: String,
+}
+
+impl GaussMobileEngine {
+    fn new() -> Self {
+        let mut languages = vec!["en".to_owned(), "ko".to_owned()];
+        for loc in gauss_keyboard::language::catalogue() {
+            if !languages.iter().any(|id| id == loc.id) {
+                languages.push(loc.id.to_owned());
+            }
+        }
+        let settings = Settings {
+            languages,
+            ..Settings::default()
+        };
+        let mut session = Session::new(settings);
+        session.focus(1, "mobile", "text", false);
+        let mut keyboard = Keyboard::default();
+        keyboard.set_locale("en");
+        keyboard.set_touch_context("mobile", "en", false);
+        Self {
+            session,
+            keyboard,
+            locale: "en".into(),
+            category: "text".into(),
+            sensitive: false,
+            focus_id: 1,
+            latin_prefix: String::new(),
+        }
+    }
+
+    fn refocus(&mut self) {
+        self.focus_id = self.focus_id.wrapping_add(1).max(1);
+        self.latin_prefix.clear();
+        self.session
+            .focus(self.focus_id, "mobile", &self.category, self.sensitive);
+        let _ = self.session.set_language(&self.locale);
+        self.keyboard
+            .set_touch_context("mobile", &self.locale, self.sensitive);
+    }
+
+    fn set_locale(&mut self, locale: &str) -> bool {
+        if self.session.set_language(locale).is_err() {
+            return false;
+        }
+        self.locale = locale.to_owned();
+        self.latin_prefix.clear();
+        self.keyboard.set_locale(locale);
+        self.keyboard
+            .set_touch_context("mobile", &self.locale, self.sensitive);
+        true
+    }
+
+    fn set_sensitive(&mut self, sensitive: bool) {
+        if self.sensitive != sensitive {
+            self.sensitive = sensitive;
+            self.refocus();
+        }
+    }
+
+    fn set_category(&mut self, category: &str) {
+        if self.category != category {
+            self.category = category.to_owned();
+            self.refocus();
+        }
+    }
+
+    fn event_json(&self, edit: Edit) -> String {
+        let suggestions = if self.sensitive {
+            Vec::new()
+        } else if self.session.allows_static_conversion() {
+            self.session.candidates()
+        } else if !self.latin_prefix.is_empty() {
+            self.session.suggest(&self.latin_prefix)
+        } else {
+            Vec::new()
+        };
+        serde_json::to_string(&MobileEvent {
+            commit: edit.commit,
+            preedit: edit.preedit,
+            backspace: edit.backspace,
+            suggestions,
+        })
+        .unwrap_or_else(|_| {
+            "{\"commit\":\"\",\"preedit\":\"\",\"backspace\":false,\"suggestions\":[]}".into()
+        })
+    }
+
+    fn push_str(&mut self, text: &str) -> String {
+        let mut combined = Edit::default();
+        for ch in text.chars() {
+            let edit = self.session.push(ch);
+            combined.commit.push_str(&edit.commit);
+            combined.preedit = edit.preedit;
+            combined.backspace |= edit.backspace;
+            if !self.sensitive
+                && !self.session.is_korean()
+                && !self.session.allows_static_conversion()
+                && ch.is_alphabetic()
+            {
+                self.latin_prefix.push(ch);
+            } else {
+                self.latin_prefix.clear();
+            }
+        }
+        self.event_json(combined)
+    }
+
+    fn tap(&mut self, x: f32, y: f32, width: f32, height: f32) -> String {
+        if !x.is_finite() || !y.is_finite() || width <= 0.0 || height <= 0.0 {
+            return self.event_json(Edit::default());
+        }
+        let keys = self.keyboard.keys(width, height);
+        let prefix = self.latin_prefix.clone();
+        let allow_lm = self.session.allows_lm_hit_expansion();
+        let prior = |cands: &[char]| {
+            self.session
+                .next_char_priors(&prefix, cands)
+                .unwrap_or_default()
+        };
+        let idx = self.keyboard.resolve_tap(
+            &keys,
+            width,
+            height,
+            x,
+            y,
+            if allow_lm { Some(&prior) } else { None },
+        );
+        let Some(idx) = idx else {
+            return self.event_json(Edit::default());
+        };
+        let label = keys[idx].label.clone();
+        match label.as_str() {
+            "Backspace" => self.backspace(),
+            "Space" => self.push_str(" "),
+            "Enter" => self.push_str("\n"),
+            s if s.chars().count() == 1 => self.push_str(s),
+            _ => self.event_json(Edit::default()),
+        }
+    }
+
+    fn backspace(&mut self) -> String {
+        self.latin_prefix.pop();
+        let edit = self.session.backspace();
+        self.event_json(edit)
+    }
+
+    fn commit(&mut self) -> String {
+        self.latin_prefix.clear();
+        let edit = self.session.commit();
+        self.event_json(edit)
+    }
+
+    fn reset(&mut self) {
+        self.latin_prefix.clear();
+        self.refocus();
+    }
+}
+
+fn into_c_string(s: String) -> *mut c_char {
+    CString::new(s)
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+}
+
+unsafe fn str_arg<'a>(ptr: *const c_char) -> Option<&'a str> {
+    if ptr.is_null() {
+        return None;
+    }
+    CStr::from_ptr(ptr).to_str().ok()
+}
+
+#[no_mangle]
+pub extern "C" fn gauss_mobile_new() -> *mut GaussMobileEngine {
+    catch_unwind(|| Box::into_raw(Box::new(GaussMobileEngine::new()))).unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a pointer previously returned by `gauss_mobile_new` and not yet freed.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_free(ptr: *mut GaussMobileEngine) {
+    if !ptr.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(Box::from_raw(ptr));
+        }));
+    }
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`; `locale_utf8` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_set_locale(
+    ptr: *mut GaussMobileEngine,
+    locale_utf8: *const c_char,
+) -> bool {
+    let Some(engine) = ptr.as_mut() else {
+        return false;
+    };
+    let Some(locale) = str_arg(locale_utf8) else {
+        return false;
+    };
+    catch_unwind(AssertUnwindSafe(|| engine.set_locale(locale))).unwrap_or(false)
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_set_sensitive(
+    ptr: *mut GaussMobileEngine,
+    is_sensitive: bool,
+) {
+    if let Some(engine) = ptr.as_mut() {
+        let _ = catch_unwind(AssertUnwindSafe(|| engine.set_sensitive(is_sensitive)));
+    }
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`; `category_utf8` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_set_category(
+    ptr: *mut GaussMobileEngine,
+    category_utf8: *const c_char,
+) {
+    let Some(engine) = ptr.as_mut() else {
+        return;
+    };
+    let Some(cat) = str_arg(category_utf8) else {
+        return;
+    };
+    let _ = catch_unwind(AssertUnwindSafe(|| engine.set_category(cat)));
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_tap(
+    ptr: *mut GaussMobileEngine,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) -> *mut c_char {
+    let Some(engine) = ptr.as_mut() else {
+        return ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        into_c_string(engine.tap(x, y, width, height))
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`; `key_utf8` must be null or a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_key(
+    ptr: *mut GaussMobileEngine,
+    key_utf8: *const c_char,
+) -> *mut c_char {
+    let Some(engine) = ptr.as_mut() else {
+        return ptr::null_mut();
+    };
+    let Some(key) = str_arg(key_utf8) else {
+        return ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| into_c_string(engine.push_str(key))))
+        .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_backspace(ptr: *mut GaussMobileEngine) -> *mut c_char {
+    let Some(engine) = ptr.as_mut() else {
+        return ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| into_c_string(engine.backspace()))).unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_commit(ptr: *mut GaussMobileEngine) -> *mut c_char {
+    let Some(engine) = ptr.as_mut() else {
+        return ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| into_c_string(engine.commit()))).unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_reset(ptr: *mut GaussMobileEngine) {
+    if let Some(engine) = ptr.as_mut() {
+        let _ = catch_unwind(AssertUnwindSafe(|| engine.reset()));
+    }
+}
+
+/// # Safety
+/// `str_ptr` must be null or a pointer previously returned by a `gauss_mobile_*` function.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_string_free(str_ptr: *mut c_char) {
+    if !str_ptr.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(CString::from_raw(str_ptr));
+        }));
+    }
+}

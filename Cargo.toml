@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/gauss-mobile-ffi"]
+default-members = ["."]
+
 [package]
 name = "gauss-keyboard"
 version = "0.1.0"
