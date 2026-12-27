@@ -31,6 +31,15 @@ class ReleaseWorkflow(unittest.TestCase):
                                                               GITHUB_REF_NAME=ref, VERSION="1.0.0"))
                 self.assertEqual(result.returncode == 0, ok)
 
+    def test_gui_packaging(self):
+        steps = self.jobs["build"]["steps"]
+        commands = "\n".join(s.get("run", "") for s in steps)
+        self.assertIn("--features gui", commands)
+        self.assertIn("packaging/build.sh", commands)
+        self.assertIn("tests/packaging.py", commands)
+        self.assertIn("rpm", commands)
+        self.assertIn("*.deb", self.jobs["draft"]["steps"][-1]["run"])
+
     def test_native_runners_and_permissions(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
         runners = self.jobs["build"]["strategy"]["matrix"]["include"]
@@ -38,7 +47,9 @@ class ReleaseWorkflow(unittest.TestCase):
                          {"ubuntu-24.04": "x86_64", "ubuntu-24.04-arm": "aarch64"})
         draft = self.jobs["draft"]
         self.assertEqual(draft["if"], "github.event_name == 'push' && github.ref_type == 'tag'")
-        self.assertEqual(draft["needs"], "build")
+        self.assertEqual(draft["needs"], "recipes")
+        self.assertEqual(self.jobs["recipes"]["needs"], "build")
+        self.assertIn("packaging/recipes.py", self.jobs["recipes"]["steps"][2]["run"])
         self.assertIn("--draft", draft["steps"][-1]["run"])
         for job in self.jobs.values():
             for step in job["steps"]:

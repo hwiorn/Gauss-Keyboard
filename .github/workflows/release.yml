@@ -33,31 +33,68 @@ jobs:
             version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
             [[ "$GITHUB_REF_NAME" == "v$version" ]]
           fi
+      - name: Install build and packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm python3-yaml libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype6-dev libxcb1-dev libx11-xcb-dev \
+            pkg-config libssl-dev libasound2-dev libclang-dev
       - name: Test and build natively
         shell: bash
         run: |
           test "$(uname -m)" = "$ARCH"
-          cargo test --workspace --locked --release
-          cargo build --release --locked --bin gauss-keyboard
+          cargo test --workspace --locked --release --features gui
+          cargo build --release --locked --features gui --bin gauss-keyboard
       - name: Package and verify
         shell: bash
         run: |
-          archive="gauss-keyboard-linux-$ARCH.tar.gz"
-          tar -czf "$archive" -C target/release gauss-keyboard
-          sha256sum "$archive" > "$archive.sha256"
-          sha256sum -c "$archive.sha256"
-          unpack=$(mktemp -d)
-          tar -xzf "$archive" -C "$unpack"
-          "$unpack/gauss-keyboard" --version
+          /usr/bin/python3 tests/release_workflow.py
+          /usr/bin/python3 tests/packaging.py
+          packaging/build.sh dist all
+          rpm -qpl "dist/gauss-keyboard-linux-$ARCH.rpm" | grep -Fx /usr/bin/gauss-keyboard
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}
-          path: gauss-keyboard-linux-*.tar.gz*
+          path: dist/gauss-keyboard-linux-*
+          if-no-files-found: error
+
+  recipes:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: dist
+      - name: Render recipes with real asset hashes
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          git archive --format tar.gz --prefix="gauss-keyboard-$version/" HEAD -o "dist/gauss-keyboard-$version-source.tar.gz"
+          python3 packaging/recipes.py "$GITHUB_REF_NAME" dist
+          cd dist
+          ruby -c gauss-keyboard.rb
+          bash -n PKGBUILD
+          bash -n PKGBUILD-bin
+          sha256sum *-source.tar.gz > source.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-recipes
+          path: |
+            dist/*-source.tar.gz
+            dist/source.sha256
+            dist/PKGBUILD*
+            dist/gauss-keyboard.rb
           if-no-files-found: error
 
   draft:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    needs: recipes
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -72,8 +109,11 @@ jobs:
         shell: bash
         run: |
           for arch in x86_64 aarch64; do
-            archive="gauss-keyboard-linux-$arch.tar.gz"
-            sha256sum "$archive" | cmp - "$archive.sha256"
+            for format in tar.gz deb rpm; do
+              file="gauss-keyboard-linux-$arch.$format"
+              sha256sum "$file" | cmp - "$file.sha256"
+            done
           done
+          sha256sum "gauss-keyboard-${GITHUB_REF_NAME#v}-source.tar.gz" | cmp - source.sha256
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --draft --verify-tag --generate-notes gauss-keyboard-linux-*.tar.gz*
+            --draft --verify-tag --generate-notes *.tar.gz *.deb *.rpm *.sha256 PKGBUILD PKGBUILD-bin gauss-keyboard.rb

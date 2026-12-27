@@ -1,0 +1,371 @@
+//! Wayland input-method-v1. No keyboard grabs, global key injection or focus changes.
+use std::{io::ErrorKind, time::Instant};
+use wayland_client::{
+    backend::WaylandError, protocol::wl_registry, Connection, Dispatch, EventQueue, QueueHandle,
+};
+use wayland_protocols::wp::input_method::zv1::client::{
+    zwp_input_method_context_v1::{self as ctx, ZwpInputMethodContextV1 as Context},
+    zwp_input_method_v1::{self as ime, ZwpInputMethodV1 as Method},
+};
+
+struct Focus<T> {
+    current: Option<T>,
+    serial: u32,
+    generation: u64,
+    sensitive: bool,
+}
+impl<T> Default for Focus<T> {
+    fn default() -> Self {
+        Self {
+            current: None,
+            serial: 0,
+            generation: 0,
+            sensitive: true,
+        }
+    }
+}
+impl<T: PartialEq> Focus<T> {
+    fn activate(&mut self, id: T) {
+        self.current = Some(id);
+        self.serial = 0;
+        self.sensitive = true;
+        self.generation = self.generation.wrapping_add(1);
+    }
+    fn deactivate(&mut self, id: T) {
+        if self.current.as_ref() == Some(&id) {
+            self.current = None;
+            self.sensitive = true;
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+    fn reset(&mut self, id: T) {
+        if self.current.as_ref() == Some(&id) {
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+    fn serial(&mut self, id: T, serial: u32) {
+        if self.current.as_ref() == Some(&id) {
+            self.serial = serial;
+        }
+    }
+    fn content(&mut self, id: T, hint: u32, purpose: u32) {
+        if self.current.as_ref() == Some(&id) {
+            // text-input-v1: exclude hidden/sensitive hints, password (8), and unknown values.
+            const PUBLIC_HINTS: u32 = 0x3f | 0x100 | 0x200;
+            self.sensitive = hint & !PUBLIC_HINTS != 0 || !matches!(purpose, 0..=7 | 9..=12);
+        }
+    }
+    fn target(&self, expected: u64) -> Result<(&T, u32), String> {
+        self.current
+            .as_ref()
+            .filter(|_| self.generation == expected)
+            .map(|id| (id, self.serial))
+            .ok_or_else(|| "Missing or changed Wayland input context".into())
+    }
+}
+
+#[derive(Default)]
+struct State {
+    method: Option<(u32, Method)>,
+    focus: Focus<Context>,
+}
+impl Dispatch<wl_registry::WlRegistry, ()> for State {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == "zwp_input_method_v1" && version >= 1 && state.method.is_none() => {
+                state.method = Some((name, registry.bind(name, 1, q, ())));
+            }
+            wl_registry::Event::GlobalRemove { name }
+                if state.method.as_ref().is_some_and(|(n, _)| *n == name) =>
+            {
+                state.method = None;
+                if let Some(id) = state.focus.current.clone() {
+                    state.focus.deactivate(id);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<Method, ()> for State {
+    wayland_client::event_created_child!(State,Method,[ime::EVT_ACTIVATE_OPCODE => (Context,())]);
+    fn event(
+        state: &mut Self,
+        method: &Method,
+        event: ime::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ime::Event::Activate { id }
+                if state.method.as_ref().is_some_and(|(_, m)| m == method) =>
+            {
+                id.modifiers_map(b"Control\0Shift\0Mod1\0Mod4\0".to_vec());
+                state.focus.activate(id);
+            }
+            ime::Event::Deactivate { context } => {
+                state.focus.deactivate(context.clone());
+                context.destroy();
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<Context, ()> for State {
+    fn event(
+        state: &mut Self,
+        id: &Context,
+        event: ctx::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ctx::Event::CommitState { serial } => state.focus.serial(id.clone(), serial),
+            ctx::Event::Reset => state.focus.reset(id.clone()),
+            ctx::Event::ContentType { hint, purpose } => {
+                state.focus.content(id.clone(), hint, purpose)
+            }
+            _ => {}
+        }
+    }
+}
+pub struct Backend {
+    conn: Connection,
+    queue: EventQueue<State>,
+    state: State,
+    started: Instant,
+}
+impl Backend {
+    pub fn connect() -> Result<Self, String> {
+        let conn = Connection::connect_to_env().map_err(|e| format!("Wayland connection: {e}"))?;
+        let mut queue = conn.new_event_queue();
+        let _registry = conn.display().get_registry(&queue.handle(), ());
+        let mut state = State::default();
+        // Discover the method, then surface compositor rejection of the bind.
+        for _ in 0..2 {
+            queue
+                .roundtrip(&mut state)
+                .map_err(|e| format!("Wayland IME registration: {e}"))?;
+        }
+        if state.method.is_none() {
+            return Err("zwp_input_method_v1 not advertised to this client".into());
+        }
+        Ok(Self {
+            conn,
+            queue,
+            state,
+            started: Instant::now(),
+        })
+    }
+    pub fn active(&self) -> bool {
+        self.state.focus.current.is_some()
+    }
+    pub fn sensitive(&self) -> bool {
+        self.state.focus.sensitive
+    }
+    pub fn generation(&self) -> u64 {
+        self.state.focus.generation
+    }
+    pub fn poll(&mut self) -> Result<(), String> {
+        if let Some(read) = self.conn.prepare_read() {
+            match read.read() {
+                Ok(_) => {}
+                Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => return Err(format!("Wayland read: {e}")),
+            }
+        }
+        self.queue
+            .dispatch_pending(&mut self.state)
+            .map_err(|e| format!("Wayland dispatch: {e}"))?;
+        if self.state.method.is_none() {
+            return Err("Wayland input method removed".into());
+        }
+        self.flush()
+    }
+    fn flush(&self) -> Result<(), String> {
+        self.conn.flush().map_err(|e| format!("Wayland flush: {e}"))
+    }
+    fn target(&mut self) -> Result<(&Context, u32), String> {
+        let generation = self.generation();
+        self.poll()?;
+        self.state.focus.target(generation)
+    }
+    pub fn preedit(&mut self, text: &str) -> Result<(), String> {
+        check_text(text)?;
+        let (ctx, serial) = self.target()?;
+        ctx.preedit_cursor(text.len() as i32);
+        ctx.preedit_string(serial, text.into(), text.into());
+        self.flush()
+    }
+    pub fn commit(&mut self, text: &str) -> Result<(), String> {
+        check_text(text)?;
+        let (ctx, serial) = self.target()?;
+        ctx.commit_string(serial, text.into());
+        self.flush()
+    }
+    pub fn key(&mut self, evdev_key: u32) -> Result<(), String> {
+        self.send_symbol(key_sym(evdev_key).ok_or("Unsupported key")?, 0)
+    }
+    pub fn chord(&mut self, keys: &[String]) -> Result<(), String> {
+        let (sym, mods) = parse_chord(keys)?;
+        self.send_symbol(sym, mods)
+    }
+    fn send_symbol(&mut self, sym: u32, mods: u32) -> Result<(), String> {
+        let time = self.started.elapsed().as_millis() as u32;
+        let (ctx, serial) = self.target()?;
+        ctx.keysym(serial, time, sym, 1, mods);
+        ctx.keysym(serial, time, sym, 0, mods);
+        self.flush()
+    }
+}
+
+fn check_text(text: &str) -> Result<(), String> {
+    // preedit_string carries two strings in one 4096-byte Wayland message.
+    if text.len() > 2000 || text.contains('\0') {
+        Err("Invalid or oversized IME text".into())
+    } else {
+        Ok(())
+    }
+}
+const KEYS: &[(u32, &str, u32)] = &[
+    (1, "esc", 0xff1b),
+    (14, "backspace", 0xff08),
+    (15, "tab", 0xff09),
+    (28, "enter", 0xff0d),
+    (57, "space", 0x20),
+    (102, "home", 0xff50),
+    (107, "end", 0xff57),
+    (103, "up", 0xff52),
+    (105, "left", 0xff51),
+    (106, "right", 0xff53),
+    (108, "down", 0xff54),
+    (111, "delete", 0xffff),
+];
+fn key_sym(code: u32) -> Option<u32> {
+    match code {
+        59..=68 => Some(0xffbe + code - 59),
+        87..=88 => Some(0xffc8 + code - 87),
+        _ => KEYS.iter().find(|k| k.0 == code).map(|k| k.2),
+    }
+}
+fn parse_chord(keys: &[String]) -> Result<(u32, u32), String> {
+    let (key, mods) = keys.split_last().ok_or("Empty chord")?;
+    let mut mask = 0;
+    for name in mods {
+        mask |= match name.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => 1,
+            "shift" => 2,
+            "alt" => 4,
+            "super" => 8,
+            _ => return Err("Unsupported modifier".into()),
+        };
+    }
+    let key = key.to_ascii_lowercase();
+    let sym = if key.len() == 1 && key.as_bytes()[0].is_ascii_graphic() {
+        key.as_bytes()[0] as u32
+    } else if let Some(n) = key
+        .strip_prefix('f')
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|n| (1..=12).contains(n))
+    {
+        0xffbd + n
+    } else {
+        KEYS.iter()
+            .find(|k| k.1 == key)
+            .ok_or("Unsupported chord key")?
+            .2
+    };
+    Ok((sym, mask))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_changes_invalidate_pending_edits() {
+        let mut focus = Focus::<u32>::default();
+        assert!(focus.target(0).is_err());
+        focus.activate(12);
+        let first = focus.generation;
+        assert_eq!(focus.target(first), Ok((&12, 0)));
+        focus.serial(12, 99);
+        assert_eq!(focus.target(first), Ok((&12, 99)));
+        focus.reset(12);
+        assert!(focus.target(first).is_err());
+        focus.activate(27);
+        let second = focus.generation;
+        focus.serial(12, 100);
+        focus.deactivate(12);
+        assert_eq!(focus.target(second), Ok((&27, 0)));
+        focus.deactivate(27);
+        assert!(focus.target(second).is_err());
+    }
+
+    #[test]
+    fn validates_wayland_strings_by_bytes_and_allows_preedit_clear() {
+        assert!(check_text("").is_ok());
+        assert!(check_text("한글").is_ok());
+        assert!(check_text("x\0y").is_err());
+        assert!(check_text(&"한".repeat(1400)).is_err());
+    }
+
+    #[test]
+    fn unknown_purpose_fails_closed() {
+        let mut focus = Focus::default();
+        focus.activate(4);
+        focus.content(4, 0x300, 12);
+        assert!(!focus.sensitive);
+        focus.content(4, 0, 13);
+        assert!(focus.sensitive);
+    }
+
+    #[test]
+    fn unknown_hint_fails_closed_even_when_mixed_with_known_flags() {
+        let mut focus = Focus::default();
+        focus.activate(4);
+        focus.content(4, 7, 0);
+        assert!(!focus.sensitive);
+        focus.content(4, 0x407, 0);
+        assert!(focus.sensitive);
+    }
+
+    #[test]
+    fn unknown_or_private_content_is_sensitive() {
+        let mut focus = Focus::<u32>::default();
+        focus.activate(4);
+        assert!(focus.sensitive);
+        focus.content(4, 0, 0);
+        assert!(!focus.sensitive);
+        focus.content(4, 0x80, 0);
+        assert!(focus.sensitive);
+        focus.content(4, 0, 8);
+        assert!(focus.sensitive);
+    }
+
+    #[test]
+    fn translates_keys_and_rejects_unsupported_chords() {
+        assert_eq!(
+            parse_chord(&["Ctrl".into(), "Shift".into(), "P".into()]),
+            Ok((0x70, 3))
+        );
+        assert_eq!(parse_chord(&["F12".into()]), Ok((0xffc9, 0)));
+        assert!(parse_chord(&["X".into(), "S".into()]).is_err());
+        assert!(parse_chord(&[]).is_err());
+        assert_eq!(key_sym(14), Some(0xff08));
+        assert_eq!(key_sym(111), Some(0xffff));
+        assert_eq!(key_sym(0), None);
+    }
+}

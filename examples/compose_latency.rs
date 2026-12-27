@@ -1,5 +1,5 @@
 //! cargo run --locked --release --example compose_latency
-//! CPU-only push/backspace + text snapshot, not display or candidate latency.
+//! CPU-only push/backspace + text snapshot, and candidate lookup; no display timing.
 use gauss_keyboard::hangul::Composer;
 use std::{hint::black_box, time::Instant};
 
@@ -32,6 +32,31 @@ fn measure(keys: &str, expected: &str, warmup: usize, iterations: usize) -> Vec<
     samples
 }
 
+fn candidate_samples(
+    lookup: impl Fn() -> Vec<String>,
+    expected: &str,
+    warmup: usize,
+    iterations: usize,
+) -> Vec<u128> {
+    let mut samples = Vec::with_capacity(iterations);
+    for round in 0..warmup + iterations {
+        let start = Instant::now();
+        let words = black_box(lookup());
+        let elapsed = start.elapsed().as_nanos();
+        assert_eq!(words.first().map(String::as_str), Some(expected));
+        if round >= warmup {
+            samples.push(elapsed);
+        }
+    }
+    samples
+}
+
+fn report(label: &str, samples: Vec<u128>) {
+    let count = samples.len();
+    let [p50, p95, p99] = percentiles(samples);
+    println!("{label} n={count} p50={p50} p95={p95} p99={p99}");
+}
+
 fn main() {
     const WARMUP: usize = 1_000;
     const ITERATIONS: usize = 10_000;
@@ -42,9 +67,38 @@ fn main() {
         ("compound-final", "rkqt", "값"),
     ] {
         let samples = measure(keys, expected, WARMUP, ITERATIONS);
-        let count = samples.len();
-        let [p50, p95, p99] = percentiles(samples);
-        println!("{label} n={count} p50={p50} p95={p95} p99={p99}");
+        report(label, samples);
+    }
+
+    println!("CPU-only, built-in dictionary, ns/query, warmup={WARMUP}, rounds={ITERATIONS}");
+    let engine = gauss_keyboard::language::LanguageEngine::default();
+    for (label, keys, expected) in [
+        ("suggest-en", "keyb", "keyboard"),
+        ("suggest-ko", "학교", "학교에서"),
+    ] {
+        report(
+            label,
+            candidate_samples(
+                || engine.suggest(black_box(keys)),
+                expected,
+                WARMUP,
+                ITERATIONS,
+            ),
+        );
+    }
+    for (label, keys, expected) in [
+        ("swipe-en", "keuyboaard", "keyboard"),
+        ("swipe-ko", "gkrrydptj", "학교에서"),
+    ] {
+        report(
+            label,
+            candidate_samples(
+                || engine.swipe(black_box(keys)),
+                expected,
+                WARMUP,
+                ITERATIONS,
+            ),
+        );
     }
 }
 
@@ -62,5 +116,18 @@ mod tests {
     fn records_one_sample_per_key_after_warmup() {
         assert_eq!(measure("dkssud", "안녕", 2, 3).len(), 18);
         assert_eq!(measure("rks\u{8}r", "각", 0, 1).len(), 5);
+    }
+
+    #[test]
+    fn candidate_warmup_excluded_and_top_word_checked() {
+        let engine = gauss_keyboard::language::LanguageEngine::default();
+        assert_eq!(
+            candidate_samples(|| engine.suggest("keyb"), "keyboard", 3, 5).len(),
+            5
+        );
+        assert_eq!(
+            candidate_samples(|| engine.swipe("gkrrydptj"), "학교에서", 1, 4).len(),
+            4
+        );
     }
 }

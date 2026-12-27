@@ -1,0 +1,152 @@
+use super::*;
+
+#[test]
+fn profiles_only_fall_back_when_an_override_is_missing() {
+    let mut s = Settings::default();
+    s.profiles.insert(
+        "editor".into(),
+        Profile {
+            layout: "custom".into(),
+            ..Profile::default()
+        },
+    );
+    assert_eq!(s.profile("editor", "coding", None).layout, "custom");
+    assert!(!s.profile("editor", "coding", Some("terminal")).autocorrect);
+    assert!(s.profile("other", "coding", Some("unknown")).coding);
+    assert!(!s.profile("other", "chat", None).cloud);
+}
+
+#[test]
+fn editor_round_trip_and_private_backup() {
+    let mut s = Settings::default();
+    s.edit_key(
+        "letters",
+        0,
+        LayoutKey {
+            tap: "A".into(),
+            flick: "1".into(),
+            ..LayoutKey::default()
+        },
+    )
+    .unwrap();
+    s.edit_key(
+        "letters",
+        1,
+        LayoutKey {
+            tap: "B".into(),
+            ..LayoutKey::default()
+        },
+    )
+    .unwrap();
+    s.move_key("letters", 1, 0).unwrap();
+    assert_eq!(s.preview_key("letters", 1, "flick"), Some("1"));
+    s.dictionary.push("Gauss".into());
+    s.record_emoji("😀");
+    let json = s.backup().unwrap();
+    assert!(!json.contains("😀"));
+    let restored = Settings::restore(&json).unwrap();
+    assert_eq!(restored.layouts, s.layouts);
+    assert_eq!(restored.dictionary, s.dictionary);
+    assert!(Settings::restore(r#"{"api_key":"secret"}"#).is_err());
+    assert!(s.move_key("letters", 2, 0).is_err());
+}
+
+#[test]
+fn declarative_pack_is_validated_before_mutation() {
+    let mut s = Settings::default();
+    for bad in [
+        r#"{"script":"bash"}"#,
+        r#"{"theme":{"font_size":0}}"#,
+        r#"{"theme":{"accent":"invalid"}}"#,
+        r#"{"layouts":{"x":[{"tap":"a","exec":"bash"}]}}"#,
+        r#"{"profiles":{"p":{"cloud":true}}}"#,
+        r#"{"clipboard_enabled":true}"#,
+    ] {
+        assert!(s.install_extension(bad).is_err(), "{bad}");
+    }
+    assert_eq!(s, Settings::default());
+    s.install_extension(
+        r##"{"dictionary":["Gauss"],"theme":{"accent":"#AABBCC"},"gestures":{"up":"symbols"}}"##,
+    )
+    .unwrap();
+    assert_eq!(s.theme.accent, "#AABBCC");
+    assert_eq!(s.dictionary, ["Gauss"]);
+}
+
+#[test]
+fn history_opt_in_pin_and_expiry() {
+    let mut s = Settings::default();
+    let mut h = Clipboard::default();
+    h.copy(&s, "before", false, 0);
+    s.clipboard_enabled = true;
+    s.clipboard_ttl_seconds = 10;
+    h.copy(&s, "private", true, 0);
+    h.copy(&s, "Hello", false, 0);
+    assert_eq!(h.search(&s, "", 1), ["Hello"]);
+    assert!(h.pin(&s, "Hello", true, 1));
+    h.copy(&s, "world", false, 1);
+    assert_eq!(h.search(&s, "WO", 10), ["world"]);
+    assert_eq!(h.search(&s, "", 11), ["Hello"]);
+    s.clipboard_enabled = false;
+    assert!(h.search(&s, "", 12).is_empty());
+    s.clipboard_enabled = true;
+    assert!(h.search(&s, "", 13).is_empty());
+}
+
+#[test]
+fn private_atomic_files_and_recent_tools() {
+    let dir = std::env::temp_dir().join(format!("gauss-settings-{}", std::process::id()));
+    let p = dir.join("settings.json");
+    let mut s = Settings::default();
+    s.snippets.insert("greeting".into(), "안녕".into());
+    s.record_emoji("😀");
+    assert_eq!(s.search_tools("greet"), ["안녕"]);
+    assert!(s.search_tools("arrow").contains(&"→".into()));
+    assert_eq!(s.search_tools("")[0], "😀");
+    s.save_to(&p).unwrap();
+    assert_eq!(Settings::load_from(&p).unwrap(), s);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    s.theme.radius = 10000;
+    assert!(s.save_to(&p).is_err());
+    assert_ne!(Settings::load_from(&p).unwrap().theme.radius, 10000);
+    fs::remove_file(p).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn partial_backup_preserves_destination_dictionary_and_excludes_clips() {
+    let mut source = Settings::default();
+    source.dictionary.push("private1".into());
+    source
+        .profiles
+        .get_mut("terminal")
+        .unwrap()
+        .dictionary
+        .push("private2".into());
+    source
+        .edit_key(
+            "test",
+            0,
+            LayoutKey {
+                tap: "g".into(),
+                ..LayoutKey::default()
+            },
+        )
+        .unwrap();
+    let data = source.backup_without_dictionary().unwrap();
+    assert!(!data.contains("private"));
+    let mut destination = Settings::default();
+    destination.dictionary.push("mine".into());
+    destination.restore_without_dictionary(&data).unwrap();
+    assert_eq!(destination.dictionary, ["mine"]);
+    destination.remove_key("test", 0).unwrap();
+    assert!(!destination.layouts.contains_key("test"));
+    assert!(destination.remove_key("test", 0).is_err());
+}

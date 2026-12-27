@@ -1,0 +1,81 @@
+"""Generate Linux release recipes from actual assets, without publishing."""
+import hashlib
+from pathlib import Path
+import re
+import sys
+
+
+def render(tag, root):
+    if not re.fullmatch(r"v[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
+        raise ValueError("Stable v1+ tags only")
+    version = tag[1:]
+    homepage = "https://github.com/hwiorn/Gauss-Keyboard"
+    base = f"{homepage}/releases/download/{tag}"
+    source = f"gauss-keyboard-{version}-source.tar.gz"
+
+    def digest(name):
+        with (root / name).open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    common = f"""pkgver={version}
+pkgrel=1
+pkgdesc='Gauss Keyboard for Linux'
+arch=('x86_64' 'aarch64')
+url='{homepage}'
+license=('MIT')
+depends=('libxkbcommon-x11' 'wayland' 'fontconfig' 'libx11' 'libxcb' 'vulkan-icd-loader')
+"""
+    src = "pkgname=gauss-keyboard\n" + common + f"""makedepends=('cargo' 'clang' 'pkgconf')
+source=('{base}/{source}')
+sha256sums=('{digest(source)}')
+build() {{
+    cd "gauss-keyboard-$pkgver"
+    cargo build --locked --release --features gui --bin gauss-keyboard
+}}
+package() {{
+    cd "gauss-keyboard-$pkgver"
+    install -Dm755 target/release/gauss-keyboard "$pkgdir/usr/bin/gauss-keyboard"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}}
+"""
+    binary = "pkgname=gauss-keyboard-bin\n" + common + """provides=('gauss-keyboard')
+conflicts=('gauss-keyboard')
+"""
+    formula = f"""class GaussKeyboard < Formula
+  desc "Gauss Keyboard for Linux"
+  homepage "{homepage}"
+  version "{version}"
+  license "MIT"
+  depends_on :linux
+"""
+    for arch, cpu in (("x86_64", "intel"), ("aarch64", "arm")):
+        filename = f"gauss-keyboard-linux-{arch}.tar.gz"
+        sha = digest(filename)
+        binary += f"source_{arch}=('{base}/{filename}')\nsha256sums_{arch}=('{sha}')\n"
+        formula += f"""
+  on_{cpu} do
+    url "{base}/{filename}"
+    sha256 "{sha}"
+  end
+"""
+    binary += """package() {
+    install -Dm755 gauss-keyboard "$pkgdir/usr/bin/gauss-keyboard"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+"""
+    formula += """
+  def install
+    bin.install "gauss-keyboard"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/gauss-keyboard --version")
+  end
+end
+"""
+    for name, data in (("PKGBUILD", src), ("PKGBUILD-bin", binary), ("gauss-keyboard.rb", formula)):
+        (root / name).write_text(data)
+
+
+if __name__ == "__main__":
+    render(sys.argv[1], Path(sys.argv[2]))

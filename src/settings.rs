@@ -1,0 +1,489 @@
+//! User-owned declarative preferences. Credentials and clipboard data live outside this format.
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+fn invalid(msg: impl ToString) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg.to_string())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Theme {
+    pub dark: Option<bool>,
+    pub accent: String,
+    pub font: String,
+    pub font_size: u16,
+    pub radius: u16,
+    pub opacity: u8,
+    pub contrast: bool,
+    pub trail: String,
+    pub feedback: bool,
+    pub animation: u8,
+}
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            dark: None,
+            accent: "#5645d4".into(),
+            font: "Inter".into(),
+            font_size: 18,
+            radius: 8,
+            opacity: 100,
+            contrast: false,
+            trail: "#5645d4".into(),
+            feedback: true,
+            animation: 100,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Profile {
+    pub coding: bool,
+    pub autocorrect: bool,
+    pub functions: Vec<String>,
+    pub layout: String,
+    pub dictionary: Vec<String>,
+    pub voice_model: String,
+    pub voice_style: String,
+    pub cloud: bool,
+}
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            coding: false,
+            autocorrect: true,
+            functions: vec![],
+            layout: "default".into(),
+            dictionary: vec![],
+            voice_model: "cohere-transcribe-2.0-nano".into(),
+            voice_style: "literal".into(),
+            cloud: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LayoutKey {
+    pub tap: String,
+    pub hold: String,
+    pub flick: String,
+    pub layer: String,
+    pub width: u16,
+    pub height: u16,
+    pub gap: u16,
+    pub row: u16,
+}
+impl Default for LayoutKey {
+    fn default() -> Self {
+        Self {
+            tap: String::new(),
+            hold: String::new(),
+            flick: String::new(),
+            layer: "base".into(),
+            width: 48,
+            height: 48,
+            gap: 4,
+            row: 0,
+        }
+    }
+}
+impl LayoutKey {
+    fn valid(&self) -> bool {
+        !self.tap.is_empty()
+            && !self.layer.is_empty()
+            && (1..=1024).contains(&self.width)
+            && (1..=1024).contains(&self.height)
+            && self.gap <= 256
+            && self.row < 128
+    }
+}
+type Layouts = BTreeMap<String, Vec<LayoutKey>>;
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Extension {
+    theme: Option<Theme>,
+    layouts: Layouts,
+    dictionary: Vec<String>,
+    gestures: BTreeMap<String, String>,
+    profiles: BTreeMap<String, Profile>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub theme: Theme,
+    pub clipboard_enabled: bool,
+    pub clipboard_ttl_seconds: u64,
+    pub voice_enabled: bool,
+    pub shortcuts_enabled: bool,
+    pub hide_when_attached: bool,
+    pub pinned: bool,
+    pub show_functions: bool,
+    pub show_suggestions: bool,
+    pub languages: Vec<String>,
+    pub profiles: BTreeMap<String, Profile>,
+    pub layouts: Layouts,
+    pub dictionary: Vec<String>,
+    pub gestures: BTreeMap<String, String>,
+    pub snippets: BTreeMap<String, String>,
+    pub recent_emoji: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let code = Profile {
+            coding: true,
+            autocorrect: false,
+            functions: [
+                "Esc", "Tab", "Ctrl", "Alt", "←", "↑", "↓", "→", "{", "}", ";",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            ..Profile::default()
+        };
+        Self {
+            theme: Theme::default(),
+            clipboard_enabled: false,
+            clipboard_ttl_seconds: 3600,
+            voice_enabled: true,
+            shortcuts_enabled: true,
+            hide_when_attached: false,
+            pinned: false,
+            show_functions: true,
+            show_suggestions: true,
+            languages: vec!["ko".into(), "en".into()],
+            profiles: BTreeMap::from([("terminal".into(), code.clone()), ("coding".into(), code)]),
+            layouts: Layouts::default(),
+            dictionary: vec![],
+            gestures: BTreeMap::default(),
+            snippets: BTreeMap::default(),
+            recent_emoji: vec![],
+        }
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(data: &str) -> io::Result<T> {
+    if data.len() > MAX_BYTES {
+        return Err(invalid("settings exceed 4 MiB"));
+    }
+    serde_json::from_str(data).map_err(invalid)
+}
+
+impl Settings {
+    pub fn profile(&self, app: &str, category: &str, manual: Option<&str>) -> Profile {
+        manual
+            .into_iter()
+            .chain([app, category, "default"])
+            .find_map(|k| self.profiles.get(k))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        let color = |s: &str| {
+            s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        if !color(&self.theme.accent)
+            || !color(&self.theme.trail)
+            || !(8..=128).contains(&self.theme.font_size)
+            || self.theme.radius > 128
+            || !(1..=100).contains(&self.theme.opacity)
+            || self.theme.animation > 100
+        {
+            return Err(invalid("invalid theme"));
+        }
+        if self.languages.is_empty()
+            || self.languages.iter().any(|l| l.trim().is_empty())
+            || self.clipboard_ttl_seconds == 0
+        {
+            return Err(invalid("invalid language or history options"));
+        }
+        if self.layouts.iter().any(|(name, keys)| {
+            name.trim().is_empty()
+                || keys.is_empty()
+                || keys.len() > 1024
+                || !keys.iter().all(LayoutKey::valid)
+        }) {
+            return Err(invalid("invalid layout"));
+        }
+        Ok(())
+    }
+    fn path() -> io::Result<PathBuf> {
+        env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join(".config"))
+            })
+            .map(|p| p.join("gauss/settings.json"))
+            .ok_or_else(|| invalid("no absolute configuration directory"))
+    }
+    pub fn load() -> io::Result<Self> {
+        Self::load_from(&Self::path()?)
+    }
+    pub fn load_from(path: &Path) -> io::Result<Self> {
+        let file = match fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e),
+        };
+        let mut json = String::new();
+        file.take(MAX_BYTES as u64 + 1).read_to_string(&mut json)?;
+        Self::restore(&json)
+    }
+    fn encoded(&self) -> io::Result<String> {
+        self.validate()?;
+        let data = serde_json::to_string_pretty(self).map_err(invalid)?;
+        if data.len() > MAX_BYTES {
+            return Err(invalid("settings exceed 4 MiB"));
+        }
+        Ok(data)
+    }
+    pub fn save(&self) -> io::Result<()> {
+        self.save_to(&Self::path()?)
+    }
+    pub fn save_to(&self, path: &Path) -> io::Result<()> {
+        let json = self.encoded()?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| invalid("missing parent directory"))?;
+        fs::create_dir_all(parent)?;
+        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        let result = f
+            .write_all(json.as_bytes())
+            .and_then(|_| f.sync_all())
+            .and_then(|_| fs::rename(&tmp, path));
+        if result.is_err() {
+            fs::remove_file(&tmp)?;
+        }
+        result
+    }
+    pub fn remove_key(&mut self, name: &str, index: usize) -> io::Result<()> {
+        let keys = self
+            .layouts
+            .get_mut(name)
+            .ok_or_else(|| invalid("unknown layout"))?;
+        if index >= keys.len() {
+            return Err(invalid("invalid key index"));
+        }
+        keys.remove(index);
+        if keys.is_empty() {
+            self.layouts.remove(name);
+        }
+        Ok(())
+    }
+    pub fn backup_without_dictionary(&self) -> io::Result<String> {
+        let mut out = self.clone();
+        out.recent_emoji.clear();
+        out.dictionary.clear();
+        for profile in out.profiles.values_mut() {
+            profile.dictionary.clear();
+        }
+        out.encoded()
+    }
+    pub fn restore_without_dictionary(&mut self, data: &str) -> io::Result<()> {
+        let mut out = Self::restore(data)?;
+        out.dictionary.clone_from(&self.dictionary);
+        for (key, profile) in &mut out.profiles {
+            profile.dictionary = self
+                .profiles
+                .get(key)
+                .map(|p| p.dictionary.clone())
+                .unwrap_or_default();
+        }
+        for (key, profile) in &self.profiles {
+            if !profile.dictionary.is_empty() {
+                out.profiles
+                    .entry(key.clone())
+                    .or_insert_with(|| profile.clone());
+            }
+        }
+        out.encoded()?;
+        *self = out;
+        Ok(())
+    }
+    pub fn backup(&self) -> io::Result<String> {
+        let mut out = self.clone();
+        out.recent_emoji.clear();
+        out.encoded()
+    }
+    pub fn restore(json: &str) -> io::Result<Self> {
+        let s: Self = parse(json)?;
+        s.validate()?;
+        Ok(s)
+    }
+    pub fn install_extension(&mut self, data: &str) -> io::Result<()> {
+        let pack: Extension = parse(data)?;
+        if pack.profiles.values().any(|p| p.cloud) {
+            return Err(invalid("extension cannot enable cloud access"));
+        }
+        let mut next = self.clone();
+        if let Some(theme) = pack.theme {
+            next.theme = theme;
+        }
+        next.layouts.extend(pack.layouts);
+        next.profiles.extend(pack.profiles);
+        next.dictionary.extend(pack.dictionary);
+        next.gestures.extend(pack.gestures);
+        next.encoded()?;
+        *self = next;
+        Ok(())
+    }
+    pub fn edit_key(&mut self, name: &str, index: usize, key: LayoutKey) -> io::Result<()> {
+        if !key.valid()
+            || name.trim().is_empty()
+            || index >= 1024
+            || index > self.layouts.get(name).map_or(0, Vec::len)
+        {
+            return Err(invalid("invalid layout edit"));
+        }
+        let keys = self.layouts.entry(name.into()).or_default();
+        if index == keys.len() {
+            keys.push(key)
+        } else {
+            keys[index] = key
+        }
+        Ok(())
+    }
+    pub fn move_key(&mut self, name: &str, from: usize, to: usize) -> io::Result<()> {
+        let keys = self
+            .layouts
+            .get_mut(name)
+            .ok_or_else(|| invalid("unknown layout"))?;
+        if from >= keys.len() || to >= keys.len() {
+            return Err(invalid("invalid move"));
+        }
+        let key = keys.remove(from);
+        keys.insert(to, key);
+        Ok(())
+    }
+    pub fn preview_key(&self, name: &str, index: usize, gesture: &str) -> Option<&str> {
+        let k = self.layouts.get(name)?.get(index)?;
+        match gesture {
+            "tap" => Some(k.tap.as_str()),
+            "hold" => Some(k.hold.as_str()),
+            "flick" => Some(k.flick.as_str()),
+            _ => None,
+        }
+        .filter(|s| !s.is_empty())
+    }
+    pub fn record_emoji(&mut self, symbol: &str) {
+        self.recent_emoji.retain(|e| e != symbol);
+        self.recent_emoji.insert(0, symbol.into());
+        self.recent_emoji.truncate(24);
+    }
+    pub fn search_tools(&self, query: &str) -> Vec<String> {
+        let q = query.to_lowercase();
+        let mut result = Vec::new();
+        for (label, value) in self
+            .recent_emoji
+            .iter()
+            .map(|s| ("", s.as_str()))
+            .chain(self.snippets.iter().map(|(s, v)| (s.as_str(), v.as_str())))
+            .chain([
+                ("smile 웃음", "😀"),
+                ("heart 사랑", "❤️"),
+                ("thumbs up 좋아요", "👍"),
+                ("check 확인", "✓"),
+                ("arrow right 오른쪽", "→"),
+                ("arrow left 왼쪽", "←"),
+                ("degree 도", "°"),
+                ("copyright 저작권", "©"),
+                ("thanks 감사", "감사합니다."),
+            ])
+        {
+            if (label.to_lowercase().contains(&q) || value.to_lowercase().contains(&q))
+                && !result.iter().any(|s| s == value)
+            {
+                result.push(value.to_owned());
+            }
+            if result.len() == 64 {
+                break;
+            }
+        }
+        result
+    }
+}
+
+#[derive(Default)]
+pub struct Clipboard {
+    entries: Vec<Clip>,
+}
+struct Clip {
+    text: String,
+    created: u64,
+    pinned: bool,
+}
+impl Clipboard {
+    /// Caller supplies monotonic seconds, never wall-clock timestamps.
+    fn expire(&mut self, s: &Settings, now: u64) {
+        self.entries.retain(|e| {
+            s.clipboard_enabled
+                && (e.pinned || now.saturating_sub(e.created) < s.clipboard_ttl_seconds)
+        });
+    }
+    pub fn copy(&mut self, s: &Settings, text: &str, sensitive: bool, now: u64) {
+        self.expire(s, now);
+        if !s.clipboard_enabled || sensitive || text.is_empty() || text.len() > 65536 {
+            return;
+        }
+        let pinned = self.entries.iter().any(|e| e.text == text && e.pinned);
+        self.entries.retain(|e| e.text != text);
+        if self.entries.len() >= 100 {
+            if let Some(i) = self.entries.iter().rposition(|e| !e.pinned) {
+                self.entries.remove(i);
+            } else {
+                return;
+            }
+        }
+        self.entries.insert(
+            0,
+            Clip {
+                text: text.to_owned(),
+                created: now,
+                pinned,
+            },
+        );
+    }
+    pub fn pin(&mut self, s: &Settings, text: &str, pinned: bool, now: u64) -> bool {
+        self.expire(s, now);
+        if let Some(e) = self.entries.iter_mut().find(|e| e.text == text) {
+            e.pinned = pinned;
+            return true;
+        }
+        false
+    }
+    pub fn search(&mut self, s: &Settings, query: &str, now: u64) -> Vec<String> {
+        self.expire(s, now);
+        let q = query.to_lowercase();
+        self.entries
+            .iter()
+            .filter(|e| e.text.to_lowercase().contains(&q))
+            .map(|e| e.text.clone())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "settings/tests.rs"]
+mod tests;
