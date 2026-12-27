@@ -319,6 +319,9 @@ impl Desktop {
         if !self.config.voice_enabled {
             self.voice.clear();
         }
+        let field = self.shortcut_field();
+        let action = self.session.check_shortcut(field);
+        let _ = self.apply_shortcut(action);
         self.keyboard.configure_gestures(&self.config.gestures);
         self.keyboard.show_functions = self.config.show_functions;
 
@@ -1217,6 +1220,44 @@ mod interaction {
             v.apply();
             assert!(v.microphone().is_err());
             assert!(!v.voice.busy());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("voice-button").is_none());
+    }
+
+    #[cfg(feature = "gui-tests")]
+    #[gpui::test]
+    fn voice_shortcut_consent_and_master_off(cx: &mut TestAppContext) {
+        use crate::runtime::shortcut::Action;
+        let (view, cx) =
+            cx.add_window_view(|_, cx| Desktop::new(false, true, Settings::default(), None, cx));
+        view.update(cx, |v, cx| {
+            v.session.focus(1, "notes", "text", false);
+            let field = v.shortcut_field();
+            assert!(field.is_some());
+            // Default: shortcut_consent is false -> denied
+            assert_eq!(v.session.handle_shortcut("hold", true, 10, field), None);
+            // Grant explicit consent -> Start permitted
+            v.config.shortcut_consent = true;
+            v.apply();
+            let act = v.session.handle_shortcut("hold", true, 20, field);
+            assert!(matches!(act, Some(Action::Start(..))));
+            assert!(v.apply_shortcut(act).is_ok());
+            // Revoke consent -> apply() cancels active shortcut
+            v.config.shortcut_consent = false;
+            v.apply();
+            assert!(!v.voice.busy());
+            assert_eq!(v.session.handle_shortcut("hold", true, 30, field), None);
+            // Re-grant then master voice-off -> cancels and hides mic
+            v.config.shortcut_consent = true;
+            v.apply();
+            let act = v.session.handle_shortcut("hold", true, 40, field);
+            assert!(matches!(act, Some(Action::Start(..))));
+            v.config.voice_enabled = false;
+            v.apply();
+            assert!(!v.voice.busy());
+            assert!(v.microphone().is_err());
             cx.notify();
         });
         cx.run_until_parked();

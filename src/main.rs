@@ -24,7 +24,7 @@ const USAGE: &str = "Usage: gauss-keyboard <command>
   --dictionary query ID PREFIX [--starter]  Search active or immutable starter data
   --dictionary delete ID --confirm
   --export-pack ID | --compose-pack FILE keys | --chord-pack FILE keys
-  --compose [layout] keys   dubeolsik (default), cheonjiin, naratgul, 3-90, 3-91, qwerty, dvorak, colemak, workman
+  --compose [layout] keys   dubeolsik (default), cheonjiin, naratgul, 3-90, 3-91, 3-2011, 3-2012, qwerty, dvorak, colemak, workman
   [--profile name] --type keys               Simulate a focused Korean text field locally
   [--profile name] [--pack file] --suggest text | --swipe keys
   --voice download | import-nano DIRECTORY

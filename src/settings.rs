@@ -208,6 +208,7 @@ pub struct Settings {
     pub clipboard_ttl_seconds: u64,
     pub voice_enabled: bool,
     pub shortcuts_enabled: bool,
+    pub shortcut_consent: bool,
     pub hide_when_attached: bool,
     pub pinned: bool,
     pub show_functions: bool,
@@ -240,6 +241,7 @@ impl Default for Settings {
             clipboard_ttl_seconds: 3600,
             voice_enabled: true,
             shortcuts_enabled: true,
+            shortcut_consent: false,
             hide_when_attached: false,
             pinned: false,
             show_functions: true,
@@ -382,6 +384,9 @@ impl Settings {
         Self::restore(&json)?.save_to(path)
     }
     pub fn import_file(&mut self, path: &Path, include_dictionary: bool) -> io::Result<()> {
+        if path.symlink_metadata()?.file_type().is_symlink() {
+            return Err(invalid("symlinked backup refused"));
+        }
         let mut data = String::new();
         fs::File::open(path)?
             .take(MAX_BYTES as u64 + 1)
@@ -397,6 +402,7 @@ impl Settings {
         next.clipboard_enabled &= self.clipboard_enabled;
         next.voice_enabled &= self.voice_enabled;
         next.shortcuts_enabled &= self.shortcuts_enabled;
+        next.shortcut_consent &= self.shortcut_consent;
         for profile in next.profiles.values_mut() {
             profile.reset_access();
         }
@@ -481,6 +487,7 @@ impl Settings {
     pub fn backup_without_dictionary(&self) -> io::Result<String> {
         let mut out = self.clone();
         out.recent_emoji.clear();
+        out.shortcut_consent = false;
         for profile in out.profiles.values_mut() {
             profile.reset_access();
         }
@@ -514,6 +521,7 @@ impl Settings {
     pub fn backup(&self) -> io::Result<String> {
         let mut out = self.clone();
         out.recent_emoji.clear();
+        out.shortcut_consent = false;
         for profile in out.profiles.values_mut() {
             profile.reset_access();
         }

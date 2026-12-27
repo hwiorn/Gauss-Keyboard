@@ -512,6 +512,7 @@ impl Desktop {
                     4 => &mut next.voice_enabled,
                     5 => &mut next.shortcuts_enabled,
                     6 => &mut next.clipboard_enabled,
+                    8 => &mut next.shortcut_consent,
                     _ => &mut next.theme.contrast,
                 };
                 *flag = !*flag;
@@ -958,6 +959,20 @@ impl Desktop {
                         ));
                     }
                 }
+                if p.tab == 5 {
+                    toggles = toggles.child(button(
+                        format!(
+                            "{}   Voice shortcut consent",
+                            if c.shortcut_consent {
+                                "✓ ON"
+                            } else {
+                                "○ OFF"
+                            }
+                        ),
+                        c.shortcut_consent,
+                        Command::Toggle(8),
+                    ));
+                }
                 panel = panel.child(toggles);
                 if p.tab == 0 && !self.preview {
                     panel = panel.child(
@@ -1050,6 +1065,8 @@ impl Desktop {
                     "naratgul",
                     "3-90",
                     "3-91",
+                    "3-2011",
+                    "3-2012",
                     "qwerty",
                     "dvorak",
                     "colemak",

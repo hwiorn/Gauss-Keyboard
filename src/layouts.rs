@@ -2,7 +2,7 @@
 //! the preedit on commit. A vertical bar ends a phone multi-tap without a space.
 use crate::hangul::Composer;
 mod pack;
-pub use pack::{ChordState, LayoutPack};
+pub use pack::{ChordState, LayoutPack, PackComposer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
@@ -11,6 +11,8 @@ pub enum Layout {
     Naratgul,
     Sebeolsik390,
     Sebeolsik391,
+    Year2011,
+    Year2012,
     Sun1990,
     FinalNoShift,
     Anmatae,
@@ -63,6 +65,8 @@ impl Layout {
             "naratgul" => Some(Self::Naratgul),
             "3-sun1990" => Some(Self::Sun1990),
             "3-91_noshift" => Some(Self::FinalNoShift),
+            "3-2011" => Some(Self::Year2011),
+            "3-2012" => Some(Self::Year2012),
             "3-90" => Some(Self::Sebeolsik390),
             "3-91" => Some(Self::Sebeolsik391),
             "3-p3" => Some(Self::P3),
@@ -127,6 +131,9 @@ impl LayoutComposer {
             Layout::Dubeolsik => compose(&self.keys),
             Layout::Sebeolsik390 | Layout::Sebeolsik391 => {
                 three_set(&self.keys, self.layout == Layout::Sebeolsik391)
+            }
+            Layout::Year2011 | Layout::Year2012 => {
+                revised_three(&self.keys, self.layout == Layout::Year2011)
             }
             Layout::P3 | Layout::ShinP2 => galma(&self.keys, self.layout == Layout::ShinP2),
             Layout::Sun1990 => sun1990(&self.keys),
@@ -499,6 +506,40 @@ fn final_no_shift(input: &str) -> String {
         }
     }
     three_set(&physical, true)
+}
+
+// Modern revisions share vowel and simple-final positions. Do not
+// translate unverified shifted punctuation through the older layouts.
+fn revised_three(input: &str, year2011: bool) -> String {
+    let mut out = String::new();
+    let mut run = String::new();
+    for k in input.chars() {
+        let mapped = match k {
+            'r' => 't',
+            't' => 'r',
+            'T' => 'R',
+            'E' => '!',
+            'C' => 'E',
+            'F' => 'C',
+            'R' => 'V',
+            'D' if year2011 => {
+                run.push_str("w3");
+                continue;
+            }
+            'D' => 'D',
+            'V' if !year2011 => 'F',
+            'A' | 'S' | 'X' | 'W' | 'Q' | 'Z' | 'a'..='z' | '0'..='9' | ';' | '\'' | '/' => k,
+            _ => {
+                out.push_str(&three_set(&run, false));
+                run.clear();
+                out.push(k);
+                continue;
+            }
+        };
+        run.push(mapped);
+    }
+    out.push_str(&three_set(&run, false));
+    out
 }
 
 fn three_set(input: &str, final_layout: bool) -> String {

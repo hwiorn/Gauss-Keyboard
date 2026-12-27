@@ -76,6 +76,29 @@ impl Drop for Dictation {
     }
 }
 impl Desktop {
+    pub(super) fn shortcut_field(&self) -> Option<(u64, u64)> {
+        self.session
+            .active()
+            .then_some((self.generation, self.generation))
+    }
+    pub(super) fn apply_shortcut(
+        &mut self,
+        action: Option<crate::runtime::shortcut::Action>,
+    ) -> Result<Option<crate::runtime::shortcut::Action>, String> {
+        match action {
+            Some(crate::runtime::shortcut::Action::Start(..)) => self.microphone()?,
+            Some(crate::runtime::shortcut::Action::Stop) => {
+                if self.voice.busy() {
+                    self.voice.stop();
+                }
+            }
+            Some(crate::runtime::shortcut::Action::Cancel) => {
+                self.voice.clear();
+            }
+            None => {}
+        }
+        Ok(action)
+    }
     pub(super) fn interim(&self) -> Option<&str> {
         let target = self.voice.capture?;
         if self.preview

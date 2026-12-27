@@ -59,6 +59,7 @@ pub struct Session {
     learned: std::collections::HashMap<String, LanguageEngine>,
     personal_path: Option<std::path::PathBuf>,
     writer: Option<personal::Writer>,
+    shortcut_gate: shortcut::Gate,
 }
 
 impl Default for Session {
@@ -115,6 +116,7 @@ impl Session {
             learned: Default::default(),
             personal_path: None,
             writer: None,
+            shortcut_gate: shortcut::Gate::default(),
         }
     }
 
@@ -204,6 +206,42 @@ impl Session {
     }
     pub fn allows_voice(&self) -> bool {
         !self.restricted() && self.settings.voice_enabled
+    }
+    pub fn shortcut_access(&self, field: Option<(u64, u64)>) -> shortcut::Access {
+        shortcut::Access {
+            consent: self.settings.shortcut_consent,
+            voice: self.settings.voice_enabled,
+            hotkeys: self.settings.shortcuts_enabled,
+            locked: self.locked(),
+            private: self.restricted(),
+            field,
+        }
+    }
+    pub fn handle_shortcut(
+        &mut self,
+        id: &str,
+        down: bool,
+        t: u64,
+        field: Option<(u64, u64)>,
+    ) -> Option<shortcut::Action> {
+        let access = self.shortcut_access(field);
+        self.shortcut_gate.event(access, id, down, t)
+    }
+    pub fn check_shortcut(&mut self, field: Option<(u64, u64)>) -> Option<shortcut::Action> {
+        let access = self.shortcut_access(field);
+        self.shortcut_gate.check(access)
+    }
+    pub fn grant_shortcut_consent(&mut self) {
+        self.settings.shortcut_consent = true;
+    }
+    pub fn revoke_shortcut_consent(&mut self) {
+        self.settings.shortcut_consent = false;
+    }
+    pub fn set_shortcuts_enabled(&mut self, enabled: bool) {
+        self.settings.shortcuts_enabled = enabled;
+    }
+    pub fn set_voice_enabled(&mut self, enabled: bool) {
+        self.settings.voice_enabled = enabled;
     }
     pub fn allows_cloud(&self) -> bool {
         !self.restricted() && self.profile.cloud
@@ -506,3 +544,4 @@ mod hint;
 mod kwin;
 
 mod power;
+pub mod shortcut;
