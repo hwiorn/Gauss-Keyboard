@@ -6,9 +6,10 @@
 use crate::{
     gauss_mobile_backspace, gauss_mobile_commit, gauss_mobile_free, gauss_mobile_key,
     gauss_mobile_key_rows, gauss_mobile_list_layouts, gauss_mobile_list_locales, gauss_mobile_new,
-    gauss_mobile_reset, gauss_mobile_set_category, gauss_mobile_set_layout,
-    gauss_mobile_set_locale, gauss_mobile_set_sensitive, gauss_mobile_string_free,
-    gauss_mobile_tap, GaussMobileEngine,
+    gauss_mobile_openmoa_drag, gauss_mobile_pick_candidate, gauss_mobile_reset,
+    gauss_mobile_set_category, gauss_mobile_set_layout, gauss_mobile_set_locale,
+    gauss_mobile_set_sensitive, gauss_mobile_string_free, gauss_mobile_swipe, gauss_mobile_tap,
+    GaussMobileEngine,
 };
 use std::{
     ffi::{c_char, c_void, CStr, CString},
@@ -326,6 +327,68 @@ pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_keyRows(
 ) -> JString {
     catch_unwind(AssertUnwindSafe(|| {
         let raw = gauss_mobile_key_rows(handle_to_ptr(handle), shifted != JNI_FALSE);
+        cstring_to_jstring(env, raw)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null) and `handle` a valid engine handle.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_swipe(
+    env: *mut JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    path: JString,
+) -> JString {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(c_path) = jstring_to_cstring(env, path) else {
+            return ptr::null_mut();
+        };
+        let raw = gauss_mobile_swipe(handle_to_ptr(handle), c_path.as_ptr());
+        cstring_to_jstring(env, raw)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null) and `handle` a valid engine handle.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_pickCandidate(
+    env: *mut JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    index: i32,
+) -> JString {
+    catch_unwind(AssertUnwindSafe(|| {
+        if index < 0 {
+            return ptr::null_mut();
+        }
+        let raw = gauss_mobile_pick_candidate(handle_to_ptr(handle), index as usize);
+        cstring_to_jstring(env, raw)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null) and `handle` a valid engine handle.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_openmoaDrag(
+    env: *mut JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    consonant: JString,
+    dirs: JString,
+) -> JString {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(c_cons) = jstring_to_cstring(env, consonant) else {
+            return ptr::null_mut();
+        };
+        let Some(c_dirs) = jstring_to_cstring(env, dirs) else {
+            return ptr::null_mut();
+        };
+        let raw =
+            gauss_mobile_openmoa_drag(handle_to_ptr(handle), c_cons.as_ptr(), c_dirs.as_ptr());
         cstring_to_jstring(env, raw)
     }))
     .unwrap_or(ptr::null_mut())

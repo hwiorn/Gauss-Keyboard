@@ -3,7 +3,8 @@
 pub mod catalog;
 pub mod jni;
 use gauss_keyboard::{
-    keyboard::Keyboard,
+    keyboard::{Action, Keyboard},
+    layouts::{OpenMoaDir, OpenMoaGesture},
     runtime::{Edit, Session},
     settings::Settings,
 };
@@ -20,6 +21,7 @@ struct MobileEvent {
     commit: String,
     preedit: String,
     backspace: bool,
+    delete_count: usize,
     suggestions: Vec<String>,
 }
 
@@ -32,6 +34,7 @@ pub struct GaussMobileEngine {
     sensitive: bool,
     focus_id: u64,
     latin_prefix: String,
+    last_candidates: Vec<String>,
 }
 
 impl GaussMobileEngine {
@@ -60,12 +63,14 @@ impl GaussMobileEngine {
             sensitive: false,
             focus_id: 1,
             latin_prefix: String::new(),
+            last_candidates: Vec::new(),
         }
     }
 
     fn refocus(&mut self) {
         self.focus_id = self.focus_id.wrapping_add(1).max(1);
         self.latin_prefix.clear();
+        self.last_candidates.clear();
         self.session
             .focus(self.focus_id, "mobile", &self.category, self.sensitive);
         let _ = self.session.set_language(&self.locale);
@@ -112,25 +117,130 @@ impl GaussMobileEngine {
         }
     }
 
-    fn event_json(&self, edit: Edit) -> String {
+    fn event_json(&mut self, edit: Edit, delete_count: usize) -> String {
         let suggestions = if self.sensitive {
             Vec::new()
         } else if self.session.allows_static_conversion() {
             self.session.candidates()
         } else if !self.latin_prefix.is_empty() {
             self.session.suggest(&self.latin_prefix)
+        } else if !self.session.candidates().is_empty() {
+            self.session.candidates()
         } else {
             Vec::new()
         };
+        self.last_candidates = suggestions.clone();
         serde_json::to_string(&MobileEvent {
             commit: edit.commit,
             preedit: edit.preedit,
             backspace: edit.backspace,
+            delete_count,
             suggestions,
         })
         .unwrap_or_else(|_| {
-            "{\"commit\":\"\",\"preedit\":\"\",\"backspace\":false,\"suggestions\":[]}".into()
+            "{\"commit\":\"\",\"preedit\":\"\",\"backspace\":false,\"delete_count\":0,\"suggestions\":[]}".into()
         })
+    }
+
+    fn swipe(&mut self, path: &str) -> String {
+        if self.sensitive || !self.session.allows_lm_hit_expansion() || path.is_empty() {
+            return self.event_json(Edit::default(), 0);
+        }
+        self.latin_prefix.clear();
+        let mut committed = String::new();
+        let mut preedit = String::new();
+        let _ = self.session.dispatch(
+            Action::Glide(path.to_owned()),
+            None,
+            &mut committed,
+            &mut preedit,
+        );
+        self.event_json(
+            Edit {
+                commit: committed,
+                preedit,
+                backspace: false,
+            },
+            0,
+        )
+    }
+
+    fn pick_candidate(&mut self, index: usize) -> String {
+        if self.sensitive {
+            return self.event_json(Edit::default(), 0);
+        }
+        let Some(cand) = self
+            .last_candidates
+            .get(index)
+            .cloned()
+            .or_else(|| self.session.candidates().get(index).cloned())
+        else {
+            return self.event_json(Edit::default(), 0);
+        };
+        let delete_count = if self.session.allows_static_conversion() || self.session.is_korean() {
+            0
+        } else {
+            self.latin_prefix.chars().count()
+        };
+        self.latin_prefix.clear();
+        let mut committed = String::new();
+        let mut preedit = String::new();
+        let _ = self.session.dispatch(
+            Action::SelectSuggestion(cand.clone()),
+            None,
+            &mut committed,
+            &mut preedit,
+        );
+        if committed.is_empty() && !cand.is_empty() {
+            let needs_space = !matches!(self.locale.as_str(), "ja" | "pinyin" | "chewing" | "th")
+                && self.session.allows_lm_hit_expansion();
+            committed = if needs_space {
+                format!("{cand} ")
+            } else {
+                cand
+            };
+        }
+        self.event_json(
+            Edit {
+                commit: committed,
+                preedit,
+                backspace: false,
+            },
+            delete_count,
+        )
+    }
+
+    fn openmoa_drag(&mut self, consonant: &str, dirs: &str) -> String {
+        if self.locale != "ko" {
+            let _ = self.set_locale("ko");
+        }
+        if self.layout != "openmoa" {
+            let _ = self.set_layout("openmoa");
+        }
+        let mut gesture = OpenMoaGesture::new();
+        for tok in dirs
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|s| !s.is_empty())
+        {
+            let dir = match tok.to_ascii_uppercase().as_str() {
+                "R" => Some(OpenMoaDir::Right),
+                "L" => Some(OpenMoaDir::Left),
+                "U" => Some(OpenMoaDir::Up),
+                "D" => Some(OpenMoaDir::Down),
+                "UR" => Some(OpenMoaDir::UpRight),
+                "UL" => Some(OpenMoaDir::UpLeft),
+                "DR" => Some(OpenMoaDir::DownRight),
+                "DL" => Some(OpenMoaDir::DownLeft),
+                _ => None,
+            };
+            if let Some(d) = dir {
+                gesture.push_dir(d);
+            }
+        }
+        let mut seq = String::with_capacity(consonant.len() + gesture.tokens().len());
+        seq.push_str(consonant);
+        seq.push_str(gesture.tokens());
+        self.push_str(&seq)
     }
 
     fn push_str(&mut self, text: &str) -> String {
@@ -150,12 +260,12 @@ impl GaussMobileEngine {
                 self.latin_prefix.clear();
             }
         }
-        self.event_json(combined)
+        self.event_json(combined, 0)
     }
 
     fn tap(&mut self, x: f32, y: f32, width: f32, height: f32) -> String {
         if !x.is_finite() || !y.is_finite() || width <= 0.0 || height <= 0.0 {
-            return self.event_json(Edit::default());
+            return self.event_json(Edit::default(), 0);
         }
         let keys = self.keyboard.keys(width, height);
         let prefix = self.latin_prefix.clone();
@@ -174,7 +284,7 @@ impl GaussMobileEngine {
             if allow_lm { Some(&prior) } else { None },
         );
         let Some(idx) = idx else {
-            return self.event_json(Edit::default());
+            return self.event_json(Edit::default(), 0);
         };
         let label = keys[idx].label.clone();
         match label.as_str() {
@@ -182,20 +292,20 @@ impl GaussMobileEngine {
             "Space" => self.push_str(" "),
             "Enter" => self.push_str("\n"),
             s if s.chars().count() == 1 => self.push_str(s),
-            _ => self.event_json(Edit::default()),
+            _ => self.event_json(Edit::default(), 0),
         }
     }
 
     fn backspace(&mut self) -> String {
         self.latin_prefix.pop();
         let edit = self.session.backspace();
-        self.event_json(edit)
+        self.event_json(edit, 0)
     }
 
     fn commit(&mut self) -> String {
         self.latin_prefix.clear();
         let edit = self.session.commit();
-        self.event_json(edit)
+        self.event_json(edit, 0)
     }
 
     fn reset(&mut self) {
@@ -391,4 +501,59 @@ pub unsafe extern "C" fn gauss_mobile_key_rows(
     };
     catch_unwind(AssertUnwindSafe(|| into_c_string(engine.key_rows(shifted))))
         .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`; `path_utf8` must be a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_swipe(
+    ptr: *mut GaussMobileEngine,
+    path_utf8: *const c_char,
+) -> *mut c_char {
+    let Some(engine) = ptr.as_mut() else {
+        return ptr::null_mut();
+    };
+    let Some(path) = str_arg(path_utf8) else {
+        return ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| into_c_string(engine.swipe(path)))).unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_pick_candidate(
+    ptr: *mut GaussMobileEngine,
+    index: usize,
+) -> *mut c_char {
+    let Some(engine) = ptr.as_mut() else {
+        return ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        into_c_string(engine.pick_candidate(index))
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`; `consonant_utf8` and `dirs_utf8` must be valid NUL-terminated C strings.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_openmoa_drag(
+    ptr: *mut GaussMobileEngine,
+    consonant_utf8: *const c_char,
+    dirs_utf8: *const c_char,
+) -> *mut c_char {
+    let Some(engine) = ptr.as_mut() else {
+        return ptr::null_mut();
+    };
+    let Some(consonant) = str_arg(consonant_utf8) else {
+        return ptr::null_mut();
+    };
+    let Some(dirs) = str_arg(dirs_utf8) else {
+        return ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        into_c_string(engine.openmoa_drag(consonant, dirs))
+    }))
+    .unwrap_or(ptr::null_mut())
 }

@@ -329,23 +329,84 @@ fn list_locales_43_layouts_28_and_dynamic_key_rows_over_ffi() {
         }
 
         let eng = gauss_mobile_new();
-        for (loc, lay, expected_label) in [
-            ("ko", "dubeolsik", "ㅂ"),
-            ("ko", "cheonjiin", "ㅣ"),
-            ("ko", "openmoa", "ㅏ >"),
-            ("ar", "dubeolsik", "ض"),
-            ("ru", "dubeolsik", "й"),
-            ("ja", "dubeolsik", "q"),
-            ("en", "dubeolsik", "q"),
+        for (loc, lay, expected_label, expected_sub) in [
+            ("ko", "dubeolsik", "ㅂ", "1"),
+            ("ko", "cheonjiin", "ㅣ", "1"),
+            ("ko", "openmoa", "ㅂ", "ㅃ"),
+            ("ar", "dubeolsik", "ض", "1"),
+            ("ru", "dubeolsik", "й", "1"),
+            ("ja", "dubeolsik", "q", "1"),
+            ("en", "dubeolsik", "q", "1"),
         ] {
             let c_loc = CString::new(loc).unwrap();
             let c_lay = CString::new(lay).unwrap();
             assert!(gauss_mobile_set_locale(eng, c_loc.as_ptr()));
             assert!(gauss_mobile_set_layout(eng, c_lay.as_ptr()));
             let rows = take_json(gauss_mobile_key_rows(eng, false));
-            let first_label = rows[0][0]["label"].as_str().unwrap();
-            assert_eq!(first_label, expected_label, "{loc}/{lay}");
+            assert_eq!(
+                rows[0][0]["label"].as_str(),
+                Some(expected_label),
+                "{loc}/{lay}"
+            );
+            assert_eq!(
+                rows[0][0]["sub"].as_str(),
+                Some(expected_sub),
+                "{loc}/{lay} sub"
+            );
         }
+        gauss_mobile_free(eng);
+    }
+}
+
+#[test]
+fn swipe_pick_candidate_and_openmoa_drag_over_ffi() {
+    unsafe {
+        let eng = gauss_mobile_new();
+        let en = CString::new("en").unwrap();
+        assert!(gauss_mobile_set_locale(eng, en.as_ptr()));
+
+        // Swipe decoding with auto-space
+        let trace = CString::new("keuyboaard").unwrap();
+        let sw = take_json(gauss_mobile_swipe(eng, trace.as_ptr()));
+        assert_eq!(sw["commit"], "keyboard ");
+
+        // Prefix + pick_candidate(0) commits suggestion with delete_count
+        let prefix = CString::new("keyb").unwrap();
+        let ev = take_json(gauss_mobile_key(eng, prefix.as_ptr()));
+        assert!(ev["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "keyboard"));
+        let picked = take_json(gauss_mobile_pick_candidate(eng, 0));
+        assert!(!picked["commit"].as_str().unwrap().is_empty());
+        assert_eq!(picked["delete_count"], 4);
+
+        // OpenMoa 8-way directional drag: "r" + "R" -> "가", "d" + "U,R,L" -> "왜"
+        let ko = CString::new("ko").unwrap();
+        let moa = CString::new("openmoa").unwrap();
+        assert!(gauss_mobile_set_locale(eng, ko.as_ptr()));
+        assert!(gauss_mobile_set_layout(eng, moa.as_ptr()));
+
+        let cons_r = CString::new("r").unwrap();
+        let dir_r = CString::new("R").unwrap();
+        let moa_ev = take_json(gauss_mobile_openmoa_drag(
+            eng,
+            cons_r.as_ptr(),
+            dir_r.as_ptr(),
+        ));
+        assert_eq!(moa_ev["preedit"], "가");
+        let _ = take_json(gauss_mobile_commit(eng));
+
+        let cons_d = CString::new("d").unwrap();
+        let dir_wae = CString::new("U,R,L").unwrap();
+        let wae_ev = take_json(gauss_mobile_openmoa_drag(
+            eng,
+            cons_d.as_ptr(),
+            dir_wae.as_ptr(),
+        ));
+        assert_eq!(wae_ev["preedit"], "왜");
+
         gauss_mobile_free(eng);
     }
 }

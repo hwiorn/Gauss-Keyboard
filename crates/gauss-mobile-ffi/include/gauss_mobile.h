@@ -57,6 +57,15 @@ char *gauss_mobile_list_layouts(void);
 /** Return JSON keycap rows for the active locale/layout. Caller must free with gauss_mobile_string_free. */
 char *gauss_mobile_key_rows(GaussMobileEngine *ptr, bool shifted);
 
+/** Decode a swipe/glide key trace (e.g. "keuyboaard"). Returns JSON event; free with gauss_mobile_string_free. */
+char *gauss_mobile_swipe(GaussMobileEngine *ptr, const char *path_utf8);
+
+/** Pick candidate by 0-based index so personal dictionary/autocorrect learn. Free with gauss_mobile_string_free. */
+char *gauss_mobile_pick_candidate(GaussMobileEngine *ptr, uintptr_t index);
+
+/** OpenMoa 8-way directional drag (e.g. consonant="r", dirs="R" -> "가"). Free with gauss_mobile_string_free. */
+char *gauss_mobile_openmoa_drag(GaussMobileEngine *ptr, const char *consonant_utf8, const char *dirs_utf8);
+
 /** Free a string returned by gauss_mobile_* functions. Safe to call with NULL. */
 void gauss_mobile_string_free(char *str_ptr);
 
