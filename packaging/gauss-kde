@@ -1,0 +1,62 @@
+#!/bin/bash
+# KWin Wayland/InputMethod is the only preference managed here.
+set -euo pipefail
+umask 077
+dir=$(dirname -- "$(realpath -- "$0")")
+prefix=${HOME:?}/.local
+source_dir=$prefix/share/gauss-keyboard/standalone
+if [[ "$dir" == "$source_dir" ]]; then
+    channel=$(cat "$dir/channel")
+else
+    channel=package
+    prefix=$(dirname "$dir")
+fi
+desktop=$prefix/share/applications/io.github.hwiorn.GaussKeyboard.desktop
+state=${XDG_STATE_HOME:-$HOME/.local/state}/gauss-keyboard
+backup=$state/kwin.previous
+case "$*" in
+    status) [[ $# == 1 ]] ;;
+    "activate --confirm"|"restore --confirm") [[ $# == 2 ]] ;;
+    *) echo "Usage: gauss-kde status | activate --confirm | restore --confirm" >&2; exit 2 ;;
+esac
+key=(--file kwinrc --group Wayland --key InputMethod)
+absent=__GAUSS_ABSENT__
+read_key() { kreadconfig6 "${key[@]}" --default "$absent"; }
+if [[ $1 == status ]]; then
+    printf 'channel=%s\n' "$channel"
+    current=$(read_key)
+    if [[ "$current" == "$desktop" ]]; then echo "configured"; else echo "not configured"; fi
+    exit 0
+fi
+[[ -f "$desktop" ]] || { echo "Missing KWin entry" >&2; exit 1; }
+mkdir -p "$state"
+exec 9<"$state"
+flock -n 9
+[[ ! -L "$backup" ]]
+current=$(read_key)
+if [[ $1 == activate ]]; then
+    [[ "$current" != "$desktop" && ! -e "$backup" ]] ||
+        { echo "Already configured or previous setting saved" >&2; exit 1; }
+    (set -C; printf '%s\n' "$current" > "$backup")
+    kwriteconfig6 --notify "${key[@]}" "$desktop"
+    actual=$(read_key)
+    [[ "$actual" == "$desktop" ]] || { echo "Activation not verified; saved previous setting" >&2; exit 1; }
+    echo 'Gauss configured. KWin may require a session restart.'
+else
+    [[ -f "$backup" ]] || { echo "No saved setting" >&2; exit 1; }
+    previous=$(cat "$backup")
+    if [[ "$current" == "$desktop" ]]; then
+        if [[ "$previous" == "$absent" ]]; then
+            kwriteconfig6 --notify "${key[@]}" --delete
+        else
+            kwriteconfig6 --notify "${key[@]}" -- "$previous"
+        fi
+    elif [[ "$current" != "$previous" ]]; then
+        echo "Another input method was selected; refusing to overwrite it" >&2
+        exit 1
+    fi
+    actual=$(read_key)
+    [[ "$actual" == "$previous" ]] || { echo "Restoration not verified; previous setting retained" >&2; exit 1; }
+    rm -- "$backup"
+    echo "Previous input method restored."
+fi

@@ -59,13 +59,19 @@ fn check(cancel: &AtomicBool) -> Result<(), String> {
         Ok(())
     }
 }
-fn verify(path: &Path, spec: &Artifact, cancel: &AtomicBool) -> Result<(), String> {
+fn verify(
+    path: &Path,
+    spec: &Artifact,
+    cancel: &AtomicBool,
+    mut report: impl FnMut(u8),
+) -> Result<(), String> {
     let m = fs::symlink_metadata(path).map_err(|_| VERIFY)?;
     if !m.is_file() || m.len() != spec.size {
         return Err(VERIFY.into());
     }
     let mut file = fs::File::open(path).map_err(|_| VERIFY)?;
     let mut hash = Sha256::new();
+    let mut seen = 0;
     let mut buf = vec![0; 128 * 1024];
     loop {
         check(cancel)?;
@@ -74,6 +80,8 @@ fn verify(path: &Path, spec: &Artifact, cancel: &AtomicBool) -> Result<(), Strin
             break;
         }
         hash.update(&buf[..n]);
+        seen += n as u64;
+        report((seen * 100 / spec.size) as u8);
     }
     if hash
         .finalize()
@@ -116,7 +124,13 @@ fn execute(cmd: &mut Command, cancel: &AtomicBool, msg: &str) -> Result<(), Stri
         }
     }
 }
-fn fetch(src: Option<&Path>, dir: &Path, a: &Artifact, cancel: &AtomicBool) -> Result<(), String> {
+fn fetch(
+    src: Option<&Path>,
+    dir: &Path,
+    a: &Artifact,
+    cancel: &AtomicBool,
+    report: impl FnMut(u8),
+) -> Result<(), String> {
     let dest = dir.join(a.name);
     if let Some(s) = src {
         let from = s.join(a.name);
@@ -160,9 +174,16 @@ fn fetch(src: Option<&Path>, dir: &Path, a: &Artifact, cancel: &AtomicBool) -> R
             "HTTPS download failed",
         )?;
     }
-    verify(&dest, a, cancel)
+    verify(&dest, a, cancel, report)
 }
-fn install_at(root: &Path, src: Option<&Path>, cancel: &AtomicBool) -> Result<PathBuf, String> {
+fn install_at(
+    root: &Path,
+    src: Option<&Path>,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u8),
+) -> Result<PathBuf, String> {
+    check(cancel)?;
+    progress(0);
     check(cancel)?;
     let dst = root.join(ID);
     if fs::symlink_metadata(&dst).is_ok() {
@@ -172,8 +193,9 @@ fn install_at(root: &Path, src: Option<&Path>, cancel: &AtomicBool) -> Result<Pa
     fs::create_dir_all(root).map_err(|_| io)?;
     let work = tempfile::tempdir_in(root).map_err(|_| io)?;
     let dir = work.path();
-    fetch(src, dir, &MODEL, cancel)?;
-    fetch(src, dir, &VOCAB, cancel)?;
+    fetch(src, dir, &MODEL, cancel, |part| progress(1 + part / 2))?;
+    fetch(src, dir, &VOCAB, cancel, |part| progress(52 + part / 33))?;
+    progress(56);
     let publish = dir.join("verified");
     fs::create_dir(&publish).map_err(|_| io)?;
     let q = publish.join(FILE);
@@ -189,13 +211,28 @@ fn install_at(root: &Path, src: Option<&Path>, cancel: &AtomicBool) -> Result<Pa
         cancel,
         "Local gauss-asr conversion failed",
     )?;
-    verify(&q, &Q8, cancel)?;
+    verify(&q, &Q8, cancel, |part| progress(66 + part / 3))?;
     check(cancel)?;
     fs::rename(&publish, &dst).map_err(|_| "Cannot activate model")?;
+    progress(100);
     Ok(dst)
 }
 pub fn install(source: Option<&Path>, cancel: &AtomicBool) -> Result<PathBuf, String> {
-    install_at(&root().ok_or("No data directory")?, source, cancel)
+    install_with_progress(source, cancel, |_| {})
+}
+/// Phase-weighted completion. 100 is emitted only after the verified directory is published.
+pub fn install_with_progress(
+    source: Option<&Path>,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u8),
+) -> Result<PathBuf, String> {
+    let mut last = None;
+    install_at(&root().ok_or("No data directory")?, source, cancel, |pct| {
+        if last != Some(pct) {
+            last = Some(pct);
+            progress(pct);
+        }
+    })
 }
 
 #[test]
@@ -208,9 +245,9 @@ fn verify_equal_length_corruption() {
     };
     let cancel = AtomicBool::new(false);
     std::fs::write(fixture.path(), b"abc").unwrap();
-    assert!(verify(fixture.path(), &spec, &cancel).is_ok());
+    assert!(verify(fixture.path(), &spec, &cancel, |_| {}).is_ok());
     std::fs::write(fixture.path(), b"abd").unwrap();
-    assert!(verify(fixture.path(), &spec, &cancel).is_err());
+    assert!(verify(fixture.path(), &spec, &cancel, |_| {}).is_err());
 }
 
 #[test]
@@ -219,6 +256,12 @@ fn existing_install_survives_conflict() {
     let destination = tmp.path().join(ID);
     std::fs::create_dir(&destination).unwrap();
     std::fs::write(destination.join(FILE), b"keep").unwrap();
-    assert!(install_at(tmp.path(), Some(tmp.path()), &AtomicBool::new(false)).is_err());
+    assert!(install_at(
+        tmp.path(),
+        Some(tmp.path()),
+        &AtomicBool::new(false),
+        |_| {}
+    )
+    .is_err());
     assert_eq!(std::fs::read(destination.join(FILE)).unwrap(), b"keep");
 }

@@ -12,7 +12,7 @@ pub struct Edit {
     pub backspace: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     focus: u64,
     revision: u64,
@@ -28,6 +28,8 @@ pub enum Correction {
 pub struct Session {
     settings: Settings,
     monitor: Option<system::Monitor>,
+    #[cfg(feature = "gui")]
+    kwin: Option<kwin::Adapter>,
     unidentified: bool,
     non_korean: String,
     previous_language: String,
@@ -60,6 +62,8 @@ impl Session {
         Self {
             korean: settings.languages.first().is_some_and(|v| v == "ko"),
             monitor: None,
+            #[cfg(feature = "gui")]
+            kwin: None,
             unidentified: false,
             non_korean: settings
                 .languages
@@ -408,3 +412,8 @@ mod personal;
 mod system_tests;
 
 mod system;
+
+#[cfg(any(feature = "gui", test))]
+mod hint;
+#[cfg(feature = "gui")]
+mod kwin;

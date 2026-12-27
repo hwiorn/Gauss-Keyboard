@@ -2,6 +2,7 @@
 mod model;
 mod network;
 mod server;
+mod stream;
 
 use anyhow::{bail, ensure, Context, Result};
 use std::{
@@ -44,6 +45,14 @@ fn recognize(path: &Path, language: &str) -> Result<()> {
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match &args[..] {
+        [mode, flag, model, key, lang]
+            if mode == "--stream" && flag == "--model" && key == "--language" =>
+        {
+            stream::run(
+                model.as_ref(),
+                lang.to_str().context("unsupported language")?,
+            )
+        }
         [mode, flag, model] if mode == "--serve" && flag == "--model" => {
             server::run(model.as_ref(), None)
         }
@@ -62,7 +71,8 @@ fn run() -> Result<()> {
         _ => bail!(
             "usage: gauss-asr pack WEIGHTS TOKENIZER OUTPUT | \
              gauss-asr --model ABSOLUTE_Q8_PACK --language LANG < PCM_S16LE_16K | \
-             gauss-asr --serve --model ABSOLUTE_Q8_PACK [--idle-seconds 1..60]"
+             gauss-asr --serve --model ABSOLUTE_Q8_PACK [--idle-seconds 1..60] | \
+             gauss-asr --stream --model ABSOLUTE_Q8_PACK --language LANG"
         ),
     }
 }

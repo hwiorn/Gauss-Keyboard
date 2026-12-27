@@ -19,6 +19,9 @@ struct Stroke {
     steps: (i32, i32),
     moved: bool,
     handled: bool,
+    selection_contact: bool,
+    mode: LayoutMode,
+    glide_pad: bool,
     panel: Option<(bool, Panel)>,
 }
 
@@ -54,9 +57,23 @@ impl Pointer {
                 steps: (0, 0),
                 moved: false,
                 handled: false,
+                selection_contact: false,
+                mode: k.mode,
+                glide_pad: k.glide_pad,
                 panel,
             }
         });
+    }
+
+    /// A second finger affects only the current Space stroke, never modifier locks.
+    pub fn set_selection_contact(&mut self, active: bool) {
+        if let Some(s) = self.0.as_mut() {
+            let key = &s.keys[s.origin];
+            if !key.suggestion && key.label == "Space" {
+                s.selection_contact = active;
+                s.handled |= active;
+            }
+        }
     }
 
     pub fn cancel(&mut self, k: &mut Keyboard) {
@@ -74,6 +91,10 @@ impl Pointer {
         let Some(s) = self.0.as_mut() else {
             return vec![];
         };
+        if s.mode != k.mode || s.glide_pad != k.glide_pad {
+            self.cancel(k);
+            return vec![];
+        }
         let (dx, dy) = (x - s.x, y - s.y);
         s.moved |= dx.abs().max(dy.abs()) >= SLOP;
         let key = &s.keys[s.origin];
@@ -104,7 +125,7 @@ impl Pointer {
                         return vec![];
                     }
                     s.handled = true;
-                    return k.space_drag(delta.0, delta.1, false);
+                    return k.space_drag(delta.0, delta.1, s.selection_contact);
                 }
             }
             "Backspace" => {
@@ -352,4 +373,46 @@ fn custom_layout_controls_hit_testing_and_text() {
     assert!(k.keys(800., 500.).iter().any(|p| p.label == "?"));
     k.set_custom_layout(&[]);
     assert!(k.keys(800., 500.).iter().any(|p| p.label == "q"));
+}
+
+#[test]
+fn two_finger_selection_is_temporary_sticky_selection_is_independent() {
+    let mut k = Keyboard::default();
+    let key = k
+        .keys(1000., 500.)
+        .into_iter()
+        .find(|p| p.label == "Space")
+        .unwrap();
+    let x = key.x + key.width / 2.;
+    let y = key.y + key.height / 2.;
+    let mut p = Pointer::default();
+    p.down(&k, 1000., 500., x, y, 100);
+    p.set_selection_contact(true);
+    assert_eq!(
+        p.move_to(&mut k, x - 16., y, 150),
+        [Action::Chord(vec!["Shift".into(), "Left".into()])]
+    );
+    p.set_selection_contact(false);
+    assert_eq!(
+        p.move_to(&mut k, x - 32., y, 160),
+        [Action::Key("Left".into())]
+    );
+    assert!(p.up(&mut k, x - 32., y, 175).is_empty());
+    p.down(&k, 1000., 500., x, y, 300);
+    p.set_selection_contact(true);
+    p.set_selection_contact(false);
+    assert!(p.up(&mut k, x, y, 430).is_empty());
+    k.tap("Select");
+    p.down(&k, 1000., 500., x, y, 500);
+    p.set_selection_contact(false);
+    assert_eq!(
+        p.move_to(&mut k, x - 16., y, 580),
+        [Action::Chord(vec!["Shift".into(), "Left".into()])]
+    );
+    k.mode = LayoutMode::Floating;
+    assert!(p.up(&mut k, x - 32., y, 680).is_empty());
+    assert!(!k.selecting);
+    p.down(&k, 1000., 500., x, y, 900);
+    p.cancel(&mut k);
+    assert!(p.up(&mut k, x, y, 950).is_empty());
 }

@@ -69,6 +69,18 @@ pub enum ContextScope {
 }
 
 impl Profile {
+    pub fn set_functions(&mut self, line: &str) -> io::Result<()> {
+        let keys: Vec<_> = line.split(',').map(str::trim).map(str::to_owned).collect();
+        if keys.len() > 24
+            || keys
+                .iter()
+                .any(|s| s.is_empty() || s.chars().count() > 24 || s.chars().any(char::is_control))
+        {
+            return Err(invalid("Use 1–24 comma-separated labels"));
+        }
+        self.functions = keys;
+        Ok(())
+    }
     pub fn allows(&self, feature: crate::voice::Feature) -> bool {
         use crate::voice::Feature::*;
         self.cloud
@@ -533,38 +545,113 @@ impl Settings {
         self.recent_emoji.insert(0, symbol.into());
         self.recent_emoji.truncate(24);
     }
-    pub fn search_tools(&self, query: &str) -> Vec<String> {
-        let q = query.to_lowercase();
-        let mut result = Vec::new();
-        for (label, value) in self
-            .recent_emoji
-            .iter()
-            .map(|s| ("", s.as_str()))
-            .chain(self.snippets.iter().map(|(s, v)| (s.as_str(), v.as_str())))
-            .chain([
-                ("smile 웃음", "😀"),
-                ("heart 사랑", "❤️"),
-                ("thumbs up 좋아요", "👍"),
-                ("check 확인", "✓"),
-                ("arrow right 오른쪽", "→"),
-                ("arrow left 왼쪽", "←"),
-                ("degree 도", "°"),
-                ("copyright 저작권", "©"),
-                ("thanks 감사", "감사합니다."),
-            ])
+    pub fn add_snippet(&mut self, name: &str, value: &str) -> io::Result<()> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.len() > 128
+            || name.chars().any(char::is_control)
+            || self.snippets.contains_key(name)
+            || value.trim().is_empty()
+            || value.len() > 4096
+            || value.contains(char::from(0))
         {
-            if (label.to_lowercase().contains(&q) || value.to_lowercase().contains(&q))
-                && !result.iter().any(|s| s == value)
-            {
-                result.push(value.to_owned());
+            return Err(invalid(
+                "Provide a unique name and up to 4096 bytes of text",
+            ));
+        }
+        self.snippets.insert(name.into(), value.into());
+        Ok(())
+    }
+    pub fn emoji(&self, query: &str) -> Vec<String> {
+        let mut result = Vec::new();
+        let matches = find(EMOJI, query);
+        for symbol in self.recent_emoji.iter().chain(matches.iter()) {
+            if (!query.is_empty() && !matches.contains(symbol)) || result.contains(symbol) {
+                continue;
             }
-            if result.len() == 64 {
-                break;
-            }
+            result.push(symbol.to_owned());
         }
         result
     }
+    pub fn symbols(&self, query: &str) -> Vec<String> {
+        find(SYMBOLS, query)
+    }
+    pub fn search_tools(&self, query: &str) -> Vec<String> {
+        let q = query.to_lowercase();
+        self.emoji(query)
+            .into_iter()
+            .chain(self.symbols(query))
+            .chain(
+                self.snippets
+                    .iter()
+                    .filter(|(n, v)| n.to_lowercase().contains(&q) || v.to_lowercase().contains(&q))
+                    .map(|(_, v)| v.clone()),
+            )
+            .chain(find(&[("thanks 감사", "감사합니다.")], query))
+            .take(128)
+            .collect()
+    }
 }
+fn find(items: &[(&str, &str)], query: &str) -> Vec<String> {
+    let q = query.trim().to_lowercase();
+    items
+        .iter()
+        .filter(|(names, value)| names.contains(&q) || value.contains(&q))
+        .map(|(_, v)| v.to_string())
+        .collect()
+}
+const EMOJI: &[(&str, &str)] = &[
+    ("smile 웃음", "😀"),
+    ("heart 사랑", "❤️"),
+    ("thumbs up 좋아요", "👍"),
+    ("rocket 로켓", "🚀"),
+    ("thanks 기도 감사", "🙏"),
+    ("happy 미소", "😊"),
+    ("cry 슬픔", "😭"),
+    ("laugh 웃음", "😂"),
+    ("surprised 놀람", "😮"),
+    ("wink 윙크", "😉"),
+    ("party 축하", "🎉"),
+    ("clap 박수", "👏"),
+    ("ok 확인", "👌"),
+    ("fire 불", "🔥"),
+    ("star 별", "⭐"),
+    ("coffee 커피", "☕"),
+    ("sun 해", "☀️"),
+    ("cloud 구름", "☁️"),
+    ("dog 강아지", "🐶"),
+    ("cat 고양이", "🐱"),
+    ("idea 전구", "💡"),
+    ("wave 인사", "👋"),
+    ("eyes 눈", "👀"),
+    ("thinking 생각", "🤔"),
+];
+const SYMBOLS: &[(&str, &str)] = &[
+    ("check 확인", "✓"),
+    ("arrow right 화살표 오른쪽", "→"),
+    ("arrow left 화살표 왼쪽", "←"),
+    ("arrow up 화살표 위", "↑"),
+    ("arrow down 화살표 아래", "↓"),
+    ("degree 도", "°"),
+    ("copyright 저작권", "©"),
+    ("registered 등록", "®"),
+    ("trademark 상표", "™"),
+    ("won 원", "₩"),
+    ("euro 유로", "€"),
+    ("pound 파운드", "£"),
+    ("yen 엔", "¥"),
+    ("plus minus 수학", "±"),
+    ("times 곱하기", "×"),
+    ("divide 나누기", "÷"),
+    ("approximately 약", "≈"),
+    ("inequality 같지 않음", "≠"),
+    ("less 작거나 같음", "≤"),
+    ("greater 크거나 같음", "≥"),
+    ("infinity 무한", "∞"),
+    ("bullet 점", "•"),
+    ("ellipsis 말줄임", "…"),
+    ("dash 대시", "—"),
+];
 
 #[derive(Default)]
 pub struct Clipboard {
@@ -576,6 +663,17 @@ struct Clip {
     pinned: bool,
 }
 impl Clipboard {
+    pub fn is_pinned(&self, text: &str) -> bool {
+        self.entries.iter().any(|e| e.text == text && e.pinned)
+    }
+    pub fn remove(&mut self, text: &str) -> bool {
+        let n = self.entries.len();
+        self.entries.retain(|e| e.text != text);
+        n != self.entries.len()
+    }
+    pub fn clear(&mut self) {
+        self.entries.clear()
+    }
     /// Caller supplies monotonic seconds, never wall-clock timestamps.
     fn expire(&mut self, s: &Settings, now: u64) {
         self.entries.retain(|e| {

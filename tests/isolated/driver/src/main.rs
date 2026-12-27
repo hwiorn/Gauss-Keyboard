@@ -76,8 +76,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (57., 678.),
         (324., 624.),
     ];
-    let steps: &[(f64, f64)] = match env::var("GAUSS_TEST_GEOMETRY").as_deref() {
-        Ok("hide") => &[
+    let mode = env::var("GAUSS_TEST_GEOMETRY").unwrap_or_default();
+    let steps: &[(f64, f64)] = match mode.as_str() {
+        "hide" => &[
             (52., 624.),
             (700., 485.),
             (142., 624.),
@@ -88,27 +89,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (700., 485.),
             (324., 624.),
         ],
-        Ok("reopen") => &typing[..1],
-        Ok("touch") => {
-            // Let KWin advertise the transient seat before touching a key.
-            input.touch_down(0, 4., 464.);
-            input.touch_frame();
-            conn.roundtrip()?;
-            sleep(Duration::from_millis(400));
-            input.touch_up(0);
-            input.touch_frame();
-            conn.roundtrip()?;
-            sleep(Duration::from_millis(200));
-            input.touch_down(0, 52., 624.);
-            input.touch_frame();
-            conn.roundtrip()?;
-            sleep(Duration::from_millis(100));
-            input.touch_up(0);
-            input.touch_frame();
-            conn.roundtrip()?;
-            return Ok(());
-        }
-        Ok("edit" | "qt") => &editing,
+        "select" | "cancel" | "drop" => &[(57., 678.), (560., 721.), (358., 721.)],
+        "reopen" | "kwrite" | "hold" => &typing[..1],
+        "touch" | "hold-touch" => &[],
+        "edit" | "qt" => &editing,
         _ => &typing,
     };
     for &(x, y) in steps {
@@ -117,9 +101,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sleep(Duration::from_millis(150));
         input.button(0x110, 1);
         conn.roundtrip()?;
-        sleep(Duration::from_millis(80));
+        sleep(Duration::from_millis(if mode == "hold" { 650 } else { 80 }));
         input.button(0x110, 0);
         conn.roundtrip()?;
+    }
+
+    if matches!(
+        mode.as_str(),
+        "touch" | "hold-touch" | "select" | "cancel" | "drop"
+    ) {
+        let frame = || -> Result<(), Box<dyn std::error::Error>> {
+            input.touch_frame();
+            conn.roundtrip()?;
+            sleep(Duration::from_millis(100));
+            Ok(())
+        };
+
+        // Let KWin advertise the transient seat before touching a key.
+        input.touch_down(0, 4., 464.);
+        input.touch_frame();
+        conn.roundtrip()?;
+        sleep(Duration::from_millis(400));
+        input.touch_up(0);
+        input.touch_frame();
+        conn.roundtrip()?;
+        sleep(Duration::from_millis(200));
+
+        if matches!(mode.as_str(), "touch" | "hold-touch") {
+            input.touch_down(0, 52., 624.);
+            frame()?;
+            if mode == "hold-touch" {
+                sleep(Duration::from_millis(550));
+            }
+            input.touch_up(0);
+            frame()?;
+        } else {
+            input.touch_down(0, 460., 775.);
+            frame()?;
+            input.touch_down(1, 52., 624.);
+            frame()?;
+            input.touch_motion(0, 428., 775.);
+            frame()?;
+            match mode.as_str() {
+                "select" => {
+                    input.touch_up(0);
+                    frame()?;
+                    input.touch_up(1);
+                    frame()?;
+                }
+                "cancel" => {
+                    input.touch_cancel();
+                    frame()?;
+                }
+                _ => {}
+            }
+        }
     }
     Ok(())
 }

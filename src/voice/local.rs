@@ -33,7 +33,7 @@ fn root() -> Result<PathBuf, String> {
     }
     Ok(dir)
 }
-fn regular(path: &Path, max: u64) -> io::Result<File> {
+pub(super) fn regular(path: &Path, max: u64) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
@@ -169,8 +169,8 @@ use std::{
     process::{Command, Stdio},
     thread,
 };
-const PCM_LIMIT: usize = super::MAX_AUDIO * 2;
-fn executable(path: &str) -> bool {
+pub(super) const PCM_LIMIT: usize = super::MAX_AUDIO * 2;
+pub(super) fn executable(path: &str) -> bool {
     Path::new(path).is_absolute()
         && fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }

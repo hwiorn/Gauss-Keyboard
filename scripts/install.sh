@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
+[[ $# == 0 || ( $# == 1 && $1 == --upgrade ) ]] || exit 2
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 source_dir="$here"
 if [[ ! -x "$here/gauss-keyboard" ]]; then
@@ -14,41 +15,66 @@ dir="$prefix/share/gauss-keyboard/standalone"
 apps="$prefix/share/applications"
 desktop="$apps/io.github.hwiorn.GaussKeyboard.desktop"
 help=$("$binary" --help)
-gui=false
-if grep -Fxq 'gui: enabled' <<< "$help"; then
-    gui=true
-    [[ "$link" =~ ^/[-a-zA-Z0-9_./[:blank:]]+$ ]] || { echo "Unsafe desktop path" >&2; exit 1; }
-    mkdir -p "$apps"
-    [[ ! -e "$desktop" && ! -L "$desktop" ]] || { echo "Desktop entry already exists" >&2; exit 1; }
+helper="$prefix/bin/gauss-kde"
+if [[ -f "$here/THIRD_PARTY_NOTICES" ]]; then
+    data=$here
+    channel=standalone
+else
+    data=$here/../packaging
+    channel=source
+fi
+if [[ $# == 1 ]]; then
+    "$here/uninstall.sh" --verify
+    [[ -f "$dir/channel" && "$(cat "$dir/channel")" == "$channel" ]] ||
+        { echo "Reinstall to change installation channel" >&2; exit 1; }
+    if [[ -e "$dir/desktop" ]]; then
+        grep -Fxq 'gui: enabled' <<< "$help" || exit 1
+    elif grep -Fxq 'gui: enabled' <<< "$help"; then
+        echo "Reinstall to change GUI capabilities" >&2; exit 1
+    fi
+else
+    for path in "$link" "$helper" "$dir"; do
+        [[ ! -e "$path" && ! -L "$path" ]] || { echo "Refusing to overwrite $path" >&2; exit 1; }
+    done
 fi
 mkdir -p "$prefix/bin" "$prefix/share/gauss-keyboard"
-if [[ -e "$link" || -L "$link" || -e "$dir" || -L "$dir" ]]; then
-    echo "Refusing to overwrite an existing installation" >&2
-    exit 1
-fi
-mkdir "$dir"
-rollback() {
-    if [[ -L "$link" && "$(readlink "$link")" == "$dir/gauss-keyboard" ]]; then rm "$link"; fi
-    rm -f "$dir/LICENSE-APACHE" "$dir/NOTICE-GAUSS" "$dir/LICENSE" "$dir/THIRD_PARTY_NOTICES" "$dir/desktop" "$dir/desktop.sha256" "$dir/gauss-keyboard" "$dir/sha256"
-    rmdir "$dir"
+stage=$(mktemp -d "$dir.new.XXXXXXXX")
+backup="$stage.old"
+links=()
+cleanup() {
+    for path in "${links[@]}"; do rm -- "$path"; done
+    if [[ -d "$backup" && ! -d "$dir" ]]; then mv -T "$backup" "$dir"; fi
+    rm -rf -- "$stage"
 }
-trap rollback EXIT
-install -m 755 "$binary" "$dir/gauss-keyboard"
-if [[ -f "$here/THIRD_PARTY_NOTICES" ]]; then
-    cp "$here/LICENSE-APACHE" "$here/NOTICE-GAUSS" "$here/LICENSE" "$here/THIRD_PARTY_NOTICES" "$dir/"
+trap cleanup EXIT
+install -m 755 "$binary" "$stage/gauss-keyboard"
+install -m 755 "$data/gauss-kde" "$stage/gauss-kde"
+printf '%s\n' "$channel" > "$stage/channel"
+cp "$data/THIRD_PARTY_NOTICES" "$stage/"
+if [[ "$channel" == standalone ]]; then
+    cp "$here/"{LICENSE-APACHE,NOTICE-GAUSS,LICENSE} "$stage/"
 else
-    cp "$here/../vendor/gpui_platform_linux/"{LICENSE-APACHE,NOTICE-GAUSS} "$here/../LICENSE" "$here/../packaging/THIRD_PARTY_NOTICES" "$dir/"
+    cp "$here/../vendor/gpui_platform_linux/"{LICENSE-APACHE,NOTICE-GAUSS} "$here/../LICENSE" "$stage/"
 fi
-(cd "$dir" && sha256sum gauss-keyboard LICENSE THIRD_PARTY_NOTICES LICENSE-APACHE NOTICE-GAUSS > sha256)
-ln -sT "$dir/gauss-keyboard" "$link"
-if "$gui"; then
-    if [[ -f "$here/io.github.hwiorn.GaussKeyboard.desktop" ]]; then
-        template="$here/io.github.hwiorn.GaussKeyboard.desktop"
-    else
-        template="$here/../packaging/io.github.hwiorn.GaussKeyboard.desktop"
+(cd "$stage" && sha256sum gauss-keyboard LICENSE THIRD_PARTY_NOTICES LICENSE-APACHE NOTICE-GAUSS channel gauss-kde > sha256)
+if grep -Fxq 'gui: enabled' <<< "$help"; then
+    [[ "$link" =~ ^/[-a-zA-Z0-9_./[:blank:]]+$ ]] || { echo "Unsafe desktop path" >&2; exit 1; }
+    mkdir -p "$apps"
+    sed "s|^Exec=.*|Exec=\"$link\" --keyboard|" "$data/io.github.hwiorn.GaussKeyboard.desktop" > "$stage/desktop"
+    (cd "$stage" && sha256sum desktop > desktop.sha256)
+    if [[ $# == 0 ]]; then
+        ln -sT "$dir/desktop" "$desktop"
+        links+=("$desktop")
     fi
-    sed "s|^Exec=.*|Exec=\"$link\" --keyboard|" "$template" > "$dir/desktop"
-    (cd "$dir" && sha256sum desktop > desktop.sha256)
-    ln -sT "$dir/desktop" "$desktop"
 fi
+if [[ $# == 0 ]]; then
+    ln -sT "$dir/gauss-keyboard" "$link"
+    links+=("$link")
+    ln -sT "$dir/gauss-kde" "$helper"
+    links+=("$helper")
+else
+    mv -T "$dir" "$backup"
+fi
+mv -T "$stage" "$dir"
 trap - EXIT
+if [[ -d "$backup" ]]; then rm -rf -- "$backup"; fi

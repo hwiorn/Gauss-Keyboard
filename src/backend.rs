@@ -9,6 +9,7 @@ use wayland_protocols::wp::input_method::zv1::client::{
 };
 
 mod v2;
+use unicode_segmentation::UnicodeSegmentation;
 #[derive(PartialEq, Clone)]
 enum Endpoint {
     V1(Context),
@@ -31,6 +32,8 @@ struct Focus<T> {
     generation: u64,
     sensitive: bool,
     terminal: bool,
+    multiline: bool,
+    next_len: u32,
     before_cursor: Option<String>,
 }
 impl<T> Default for Focus<T> {
@@ -41,6 +44,8 @@ impl<T> Default for Focus<T> {
             generation: 0,
             sensitive: true,
             terminal: false,
+            multiline: false,
+            next_len: 0,
             before_cursor: None,
         }
     }
@@ -49,9 +54,11 @@ impl<T: PartialEq> Focus<T> {
     fn activate(&mut self, id: T) {
         self.current = Some(id);
         self.terminal = false;
+        self.multiline = false;
         self.serial = 0;
         self.sensitive = true;
         self.before_cursor = None;
+        self.next_len = 0;
         self.generation = self.generation.wrapping_add(1);
     }
     fn deactivate(&mut self, id: T) {
@@ -59,12 +66,14 @@ impl<T: PartialEq> Focus<T> {
             self.current = None;
             self.sensitive = true;
             self.before_cursor = None;
+            self.next_len = 0;
             self.generation = self.generation.wrapping_add(1);
         }
     }
     fn reset(&mut self, id: T) {
         if self.current.as_ref() == Some(&id) {
             self.before_cursor = None;
+            self.next_len = 0;
             self.generation = self.generation.wrapping_add(1);
         }
     }
@@ -79,6 +88,7 @@ impl<T: PartialEq> Focus<T> {
             const PUBLIC_HINTS: u32 = 0x3f | 0x100 | 0x200;
             let sensitive = hint & !PUBLIC_HINTS != 0 || !matches!(purpose, 0..=7 | 9..=12);
             self.terminal = purpose == 12;
+            self.multiline = hint & 0x200 != 0;
             if self.sensitive != sensitive {
                 self.reset(id);
                 self.sensitive = sensitive;
@@ -210,6 +220,13 @@ pub struct Backend {
     started: Instant,
 }
 impl Backend {
+    pub fn capability_notice(&self) -> &'static str {
+        if self.state.v2.method.is_some() {
+            "Wayland v2: text and contextual edits only; shortcuts unavailable"
+        } else {
+            "Wayland v1: text and single keys; shortcuts unavailable"
+        }
+    }
     pub fn connect() -> Result<Self, String> {
         let conn = Connection::connect_to_env().map_err(|e| format!("Wayland connection: {e}"))?;
         Self::from_connection(conn)
@@ -315,6 +332,7 @@ impl Backend {
         let (ctx, serial) = self.target()?;
         ctx.commit_string(serial, text.into());
         self.state.focus.before_cursor = None;
+        self.state.focus.next_len = 0;
         self.flush()
     }
     /// Asynchronous output must retain the original non-private input context.
@@ -329,6 +347,7 @@ impl Backend {
         }
         ctx.commit_string(serial, text.into());
         self.state.focus.before_cursor = None;
+        self.state.focus.next_len = 0;
         self.flush()
     }
 
@@ -378,6 +397,7 @@ impl Backend {
             }
         }
         self.state.focus.before_cursor = None;
+        self.state.focus.next_len = 0;
         self.flush()
     }
 
@@ -390,19 +410,39 @@ impl Backend {
     }
     fn send_symbol(&mut self, sym: u32, mods: u32) -> Result<(), String> {
         let time = self.started.elapsed().as_millis() as u32;
-        let (ctx, serial) = self.target()?;
-        let Endpoint::V1(ctx) = ctx else {
-            if sym == 0xff08 && mods == 0 {
-                let last = self
-                    .state
-                    .focus
-                    .before_cursor
-                    .as_ref()
-                    .and_then(|t| t.chars().next_back())
-                    .ok_or("No surrounding text for Backspace")?;
-                return self.delete_before(&last.to_string());
+        let generation = self.generation();
+        self.poll()?;
+        self.ensure_ready()?;
+        let focus = &self.state.focus;
+        let (ctx, serial) = focus.target(generation)?;
+        let ctx = match ctx {
+            Endpoint::V1(ctx) => ctx,
+            Endpoint::V2(ctx) => {
+                match sym {
+                    0xff08 if mods == 0 && !focus.sensitive => {
+                        let last = focus
+                            .before_cursor
+                            .as_deref()
+                            .and_then(|s| s.graphemes(true).next_back())
+                            .ok_or("No preceding grapheme")?;
+                        ctx.delete_surrounding_text(last.len() as u32, 0);
+                    }
+                    0xffff if mods == 0 && !focus.sensitive && focus.next_len > 0 => {
+                        ctx.delete_surrounding_text(0, focus.next_len);
+                    }
+                    0xff0d
+                        if mods == 0 && !focus.sensitive && focus.multiline && !focus.terminal =>
+                    {
+                        ctx.commit_string("\n".into())
+                    }
+                    0x20 if mods == 0 => ctx.commit_string(" ".into()),
+                    _ => return Err("Wayland v2: unsupported edit or shortcut".into()),
+                }
+                ctx.commit(serial);
+                self.state.focus.before_cursor = None;
+                self.state.focus.next_len = 0;
+                return self.flush();
             }
-            return Err("This input method does not support key events or shortcuts".into());
         };
         // KWin strips modifiers on text-input-v3 but not v2. The IME cannot
         // distinguish the target protocol; never inject an unintended bare key.
@@ -412,6 +452,7 @@ impl Backend {
         ctx.keysym(serial, time, sym, 1, 0);
         ctx.keysym(serial, time, sym, 0, 0);
         self.state.focus.before_cursor = None;
+        self.state.focus.next_len = 0;
         self.flush()
     }
 }

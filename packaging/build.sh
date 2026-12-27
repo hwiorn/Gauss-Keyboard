@@ -29,7 +29,7 @@ mkdir -p "$out"
 name=gauss-keyboard-linux-$arch
 mkdir "$stage/portable"
 cp "$binary" "$stage/portable/gauss-keyboard"
-cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES scripts/install.sh scripts/uninstall.sh "packaging/$desktop" "$stage/portable/"
+cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES scripts/install.sh scripts/uninstall.sh packaging/gauss-kde "packaging/$desktop" "$stage/portable/"
 tar -czf "$out/$name.tar.gz" -C "$stage/portable" .
 deb="$stage/deb"
 install -Dm755 "$binary" "$deb/usr/bin/gauss-keyboard"
@@ -42,6 +42,7 @@ depends=$(cd "$stage" && dpkg-shlibdeps -O -e"$deb/usr/bin/gauss-keyboard" | sed
 [[ -n "$depends" ]] || { echo "Missing ELF dependencies" >&2; exit 1; }
 if [[ "$gui" == 1 ]]; then
     install -Dm644 "packaging/$desktop" "$deb/usr/share/applications/$desktop"
+    install -Dm755 packaging/gauss-kde "$deb/usr/bin/gauss-kde"
     depends+=", libwayland-client0, libvulkan1, libegl1"
 fi
 cat > "$deb/DEBIAN/control" <<EOF
@@ -59,6 +60,7 @@ artifacts=("$name.tar.gz" "$name.deb")
 if [[ "$formats" == all ]]; then
     mkdir -p "$stage/SOURCES"
     cp "$binary" "$stage/SOURCES/gauss-keyboard"
+    cp packaging/gauss-kde "$stage/SOURCES/"
     cp LICENSE vendor/gpui_platform_linux/{LICENSE-APACHE,NOTICE-GAUSS} packaging/THIRD_PARTY_NOTICES "packaging/$desktop" "$stage/SOURCES/"
     rpmbuild -bb --define "gauss_gui $gui" --define "_topdir $stage" --define "gauss_version $version" packaging/gauss.spec
     cp "$stage/RPMS/$arch/gauss-keyboard-$version-1.$arch.rpm" "$out/$name.rpm"

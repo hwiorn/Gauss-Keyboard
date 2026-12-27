@@ -35,6 +35,7 @@ build() {{
 package() {{
     cd "gauss-keyboard-$pkgver"
     install -Dm644 packaging/io.github.hwiorn.GaussKeyboard.desktop "$pkgdir/usr/share/applications/io.github.hwiorn.GaussKeyboard.desktop"
+    install -Dm755 packaging/gauss-kde "$pkgdir/usr/bin/gauss-kde"
     install -Dm755 target/release/gauss-keyboard "$pkgdir/usr/bin/gauss-keyboard"
     install -Dm644 vendor/gpui_platform_linux/LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
     install -Dm644 vendor/gpui_platform_linux/NOTICE-GAUSS "$pkgdir/usr/share/licenses/$pkgname/NOTICE-GAUSS"
@@ -67,6 +68,7 @@ conflicts=('gauss-keyboard')
     install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
     install -Dm644 NOTICE-GAUSS "$pkgdir/usr/share/licenses/$pkgname/NOTICE-GAUSS"
     install -Dm644 THIRD_PARTY_NOTICES "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES"
+    install -Dm755 gauss-kde "$pkgdir/usr/bin/gauss-kde"
     install -Dm755 gauss-keyboard "$pkgdir/usr/bin/gauss-keyboard"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

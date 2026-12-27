@@ -5,6 +5,7 @@ Summary: Gauss Keyboard for Linux
 License: MIT
 Source0: gauss-keyboard
 Source1: LICENSE
+Source6: gauss-kde
 Source3: THIRD_PARTY_NOTICES
 Source4: LICENSE-APACHE
 Source5: NOTICE-GAUSS
@@ -25,6 +26,7 @@ install -Dm755 %{SOURCE0} %{buildroot}%{_bindir}/gauss-keyboard
 install -Dm644 %{SOURCE1} %{buildroot}%{_datadir}/licenses/%{name}/LICENSE
 
 %if %{gauss_gui}
+install -Dm755 %{SOURCE6} %{buildroot}%{_bindir}/gauss-kde
 install -Dm644 %{SOURCE2} %{buildroot}%{_datadir}/applications/io.github.hwiorn.GaussKeyboard.desktop
 %endif
 
@@ -33,6 +35,7 @@ install -m644 %{SOURCE4} %{SOURCE5} %{buildroot}%{_datadir}/licenses/%{name}/
 %files
 %if %{gauss_gui}
 %{_datadir}/applications/io.github.hwiorn.GaussKeyboard.desktop
+%{_bindir}/gauss-kde
 %endif
 %{_bindir}/gauss-keyboard
 %license %{_datadir}/licenses/%{name}/LICENSE

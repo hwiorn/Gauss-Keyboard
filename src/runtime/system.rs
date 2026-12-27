@@ -126,6 +126,13 @@ impl Session {
     pub fn monitor_desktop(&mut self) -> Result<(), String> {
         self.set_locked(true);
         self.monitor = Some(Monitor::start()?);
+        #[cfg(feature = "gui")]
+        if std::env::var_os("GAUSS_KWIN_PROFILE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+            match super::kwin::Adapter::open() {
+                Ok(adapter) => self.kwin = Some(adapter),
+                Err(e) => eprintln!("Gauss KWin profile unavailable; select manually: {e}"),
+            }
+        }
         Ok(())
     }
     pub fn locked(&self) -> bool {
@@ -138,13 +145,21 @@ impl Session {
 
     pub fn sync_desktop(&mut self, backend: &Backend) -> bool {
         let keyboard = self.monitor.as_ref().and_then(Monitor::poll);
-        // Neither input-method-v1 nor v2 carries an app id. No guessed frontmost process.
+        #[cfg(feature = "gui")]
+        let app = self.kwin.as_ref().and_then(|adapter| {
+            adapter.observe(
+                (keyboard.is_some() && backend.active() && !backend.sensitive())
+                    .then(|| backend.generation()),
+            )
+        });
+        #[cfg(not(feature = "gui"))]
+        let app: Option<String> = None;
         self.update_desktop(
             keyboard.is_none(),
             keyboard.unwrap_or(false),
             backend.active().then(|| backend.generation()),
             backend.sensitive(),
-            None,
+            app.as_deref(),
             backend.terminal(),
         )
     }
@@ -179,7 +194,9 @@ impl Session {
         self.set_locked(locked);
         if let Some(id) = target {
             self.focus(id, app, category, sensitive);
-            self.unidentified = app.is_empty();
+            self.unidentified = true;
+            self.profile.dictionary.clear();
+            self.profile.reset_access();
             self.hide();
             self.touch();
         } else {
@@ -248,5 +265,19 @@ impl Session {
             sampled: Instant::now(),
             keyboard,
         }))));
+    }
+}
+impl Session {
+    pub fn provider_target(&self) -> Option<(String, super::Profile)> {
+        (!self.restricted()
+            && !self.app.is_empty()
+            && self.monitor.as_ref().and_then(Monitor::poll).is_some())
+        .then(|| (self.app.clone(), self.profile.clone()))
+    }
+    pub fn allows_tools(&self) -> bool {
+        self.active()
+            && !self.sensitive
+            && !self.locked()
+            && self.monitor.as_ref().and_then(Monitor::poll).is_some()
     }
 }

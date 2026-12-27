@@ -1,6 +1,7 @@
 //! GPUI surfaces for an active Wayland IME, isolated preview and settings.
 mod dictation;
 mod prefs;
+mod tools;
 use crate::{
     backend::Backend,
     keyboard::{Action as KeyAction, Keyboard, LayoutMode, Pointer},
@@ -109,6 +110,7 @@ struct Desktop {
     sample: String,
     pending: String,
     prefs: prefs::Prefs,
+    tools: tools::Tools,
     pointer: Pointer,
     down: Option<(Instant, u64)>,
 }
@@ -139,6 +141,7 @@ impl Desktop {
             sample: String::new(),
             pending: String::new(),
             prefs: Default::default(),
+            tools: Default::default(),
             pointer: Default::default(),
             down: None,
         };
@@ -163,11 +166,15 @@ impl Desktop {
                             Ok(false) => {}
                             Err(e) => {
                                 s.voice.clear();
+                                s.tools.close(true);
                                 s.session.blur();
                                 s.backend = None;
                                 s.status = e;
                                 cx.notify();
                             }
+                        }
+                        if s.update_provider() {
+                            cx.notify();
                         }
                         if s.update_voice() {
                             cx.notify();
@@ -186,6 +193,9 @@ impl Desktop {
     }
     fn apply(&mut self) {
         self.session.replace_settings(self.config.clone());
+        if !self.config.clipboard_enabled {
+            self.tools.close(true);
+        }
         if !self.config.voice_enabled {
             self.voice.clear();
         }
@@ -223,6 +233,7 @@ impl Desktop {
             return Ok(false);
         }
         self.generation = b.generation();
+        self.tools.close(self.session.locked());
         if self.session.locked() {
             self.voice.clear();
         }
@@ -470,6 +481,32 @@ impl Render for Desktop {
                 })),
             );
         }
+        if !self.settings && !self.voice.busy() && (self.preview || self.session.visible()) {
+            bar = bar.child(
+                keycap(
+                    5000,
+                    if self.tools.open { "Keys" } else { "Tools" }.into(),
+                    self.tools.open,
+                    dark,
+                    accent,
+                )
+                .debug_selector(|| "gauss-tools".into())
+                .px_3()
+                .h_full()
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.cancel();
+                    s.menu = false;
+                    s.picker = false;
+                    s.status.clear();
+                    if s.tools.open {
+                        s.tools.close(false);
+                    } else {
+                        s.tools.open = true;
+                    }
+                    cx.notify();
+                })),
+            );
+        }
         if self.preview {
             bar = bar.child(
                 keycap(1000, "Clear".into(), false, dark, accent)
@@ -502,6 +539,7 @@ impl Render for Desktop {
                 .h_full()
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.cancel();
+                    s.tools.close(false);
                     s.settings = !s.settings;
                     s.status.clear();
                     cx.notify();
@@ -520,6 +558,9 @@ impl Render for Desktop {
         }
         if self.backend.is_some() && !self.session.visible() {
             return root;
+        }
+        if self.tools.open {
+            return root.child(self.tools_panel(dark, accent, cx));
         }
         if self.picker {
             let mut choices = div().flex().flex_wrap().gap_2();
@@ -594,11 +635,17 @@ impl Render for Desktop {
             let label = if key.suggestion {
                 key.label.clone()
             } else {
-                cap_label(
-                    &key.label,
-                    self.session.is_korean(),
-                    self.keyboard.active("Shift"),
-                )
+                let shift = self.keyboard.active("Shift");
+                let layout = crate::layouts::Layout::parse(&self.session.profile().layout);
+                let mapped = if self.session.is_korean() && key.label.len() == 1 {
+                    let c = key.label.as_bytes()[0] as char;
+                    layout.and_then(|l| l.key_label(if shift { c.to_ascii_uppercase() } else { c }))
+                } else {
+                    None
+                };
+                mapped
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| cap_label(&key.label, self.session.is_korean(), shift))
             };
             let cap = keycap(i, label, self.keyboard.active(&key.label), dark, accent)
                 .absolute()
@@ -643,6 +690,7 @@ impl Render for Desktop {
             )
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if s.down.is_some() && e.pressed_button == Some(MouseButton::Left) {
+                    s.pointer.set_selection_contact(e.modifiers.shift);
                     s.route(e.position, false);
                     cx.notify();
                 }
@@ -803,6 +851,23 @@ mod interaction {
             assert!(!v.voice.busy());
             assert!(v.backend.is_none());
             assert!(v.sample.is_empty());
+        });
+    }
+
+    #[cfg(feature = "gui-tests")]
+    #[gpui::test]
+    fn preview_symbols(cx: &mut TestAppContext) {
+        let (view, cx) =
+            cx.add_window_view(|_, cx| Desktop::new(false, true, Settings::default(), None, cx));
+        cx.run_until_parked();
+        for name in ["gauss-tools", "tab-Symbols", "tools-item-0"] {
+            let at = cx.debug_bounds(name).unwrap().center();
+            cx.simulate_click(at, Modifiers::default());
+            cx.run_until_parked();
+        }
+        view.read_with(cx, |v, _| {
+            assert!(!v.sample.is_empty());
+            assert!(!v.tools.open);
         });
     }
 }

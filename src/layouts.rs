@@ -11,6 +11,9 @@ pub enum Layout {
     Naratgul,
     Sebeolsik390,
     Sebeolsik391,
+    Anmatae,
+    P3,
+    ShinP2,
     Qwerty,
     Dvorak,
     Colemak,
@@ -18,6 +21,31 @@ pub enum Layout {
 }
 
 impl Layout {
+    pub fn key_label(self, key: char) -> Option<char> {
+        if !self.accepts(key) {
+            return None;
+        }
+        let mut single = LayoutComposer::new(self);
+        single.push(key);
+        match (self, key) {
+            (Self::Naratgul, '*') => Some('획'),
+            (Self::Naratgul, '#') => Some('쌍'),
+            _ => single.text().chars().next(),
+        }
+    }
+    /// A chord has one key per articulation region. Unsupported multi-key
+    /// variants are rejected rather than reordered into unrelated syllables.
+    pub fn compose_chord(self, keys: &str) -> Option<String> {
+        if self != Self::Anmatae || keys.is_empty() {
+            return None;
+        }
+        let mut regions = [None; 3];
+        for k in keys.chars() {
+            let (role, _) = anmatae_key(k)?;
+            regions[role].replace(k).is_none().then_some(())?;
+        }
+        Some(anmatae(&regions.iter().flatten().collect::<String>()))
+    }
     pub fn accepts(self, key: char) -> bool {
         match self {
             Self::Dubeolsik => key.is_ascii_alphabetic(),
@@ -33,6 +61,9 @@ impl Layout {
             "naratgul" => Some(Self::Naratgul),
             "3-90" => Some(Self::Sebeolsik390),
             "3-91" => Some(Self::Sebeolsik391),
+            "3-p3" => Some(Self::P3),
+            "sin3-p2" => Some(Self::ShinP2),
+            "3m-anmatae" => Some(Self::Anmatae),
             "qwerty" => Some(Self::Qwerty),
             "dvorak" => Some(Self::Dvorak),
             "colemak" => Some(Self::Colemak),
@@ -93,6 +124,8 @@ impl LayoutComposer {
             Layout::Sebeolsik390 | Layout::Sebeolsik391 => {
                 three_set(&self.keys, self.layout == Layout::Sebeolsik391)
             }
+            Layout::P3 | Layout::ShinP2 => galma(&self.keys, self.layout == Layout::ShinP2),
+            Layout::Anmatae => anmatae(&self.keys),
             Layout::Qwerty => self.keys.clone(),
             Layout::Dvorak => latin(
                 &self.keys,
@@ -137,6 +170,114 @@ fn latin(input: &str, plain: &[u8; 35], shift: &[u8; 35]) -> String {
                 .unwrap_or(k)
         })
         .collect()
+}
+
+// Modern lower row roles from the MIT unim reference. Keep explicit
+// onsets and finals separate even when their glyphs are identical.
+fn anmatae_key(k: char) -> Option<(usize, char)> {
+    [
+        ("qwertasdfg", "atsfgqwerd"),
+        ("yuiophjkl;", "uimybjklhn"),
+        ("zxcvbnm,./", "weqrdtsafg"),
+    ]
+    .iter()
+    .enumerate()
+    .find_map(|(role, (row, values))| row.find(k).map(|i| (role, values.as_bytes()[i] as char)))
+}
+fn anmatae(keys: &str) -> String {
+    let mut result = String::new();
+    let mut segment = String::new();
+    let mut previous = 0;
+    for k in keys.chars() {
+        if let Some((role, value)) = anmatae_key(k) {
+            if role == 0 || role < previous {
+                result.push_str(&compose(&segment));
+                segment.clear();
+            }
+            segment.push(value);
+            previous = role;
+        } else {
+            result.push_str(&compose(&segment));
+            segment.clear();
+            result.push(k);
+        }
+    }
+    result.push_str(&compose(&segment));
+    result
+}
+
+// Resolve dual-purpose keys by syllable position; each row maps a physical
+// key to a two-set token. A leading vowel prefix can take a second medial.
+fn galma(input: &str, shin: bool) -> String {
+    let mut result = String::new();
+    let mut segment = String::new();
+    let mut stage = 0;
+    let (initials, vowels, finals) = if shin {
+        ("khuyi;njlo/pm'", "fewqrctsvxbagdz", "csgwzeqxavbtrfd")
+    } else {
+        ("khuyi;njlo0pm'", "ft6Trce7v4b5gd8", "xscwz3q2av1refd")
+    };
+    let lookup = |row: &str, values: &str, k: char| {
+        row.chars()
+            .position(|c| c == k)
+            .map(|i| values.as_bytes()[i] as char)
+    };
+    for k in input.chars() {
+        let onset = lookup(initials, "rsefaqtdwczvgx", k);
+        let vowel = match (shin, k, stage) {
+            (true, '/', 1) | (false, '/', _) => Some('h'),
+            (true, 'o', 1) | (false, '9', _) => Some('n'),
+            (true, 'i', 1) => Some('m'),
+            _ => lookup(vowels, "koiOjpuPhynbml_", k),
+        };
+        let tail = lookup(
+            finals,
+            if shin {
+                "rsefaqtTdwczxvg"
+            } else {
+                "rsefaqtTdwzcxvg"
+            },
+            k,
+        );
+        let selected = if stage >= 2 && tail.is_some() {
+            tail.map(|x| (3, x))
+        } else if stage == 1 && vowel.is_some() {
+            vowel.map(|x| (2, x))
+        } else {
+            onset
+                .map(|x| (1, x))
+                .or_else(|| vowel.map(|x| (2, x)))
+                .or_else(|| tail.map(|x| (3, x)))
+        };
+        if let Some((role, v)) = selected {
+            if role == 1
+                && stage == 1
+                && segment.starts_with(v)
+                && segment.len() == 1
+                && "reqtw".contains(v)
+            {
+                segment.make_ascii_uppercase();
+                continue;
+            }
+            if role == 1 || role < stage {
+                result.push_str(&compose(&segment));
+                segment.clear();
+            }
+            if v == '_' {
+                segment.push_str("ml")
+            } else {
+                segment.push(v);
+            }
+            stage = role;
+        } else {
+            result.push_str(&compose(&segment));
+            segment.clear();
+            result.push(k);
+            stage = 0;
+        }
+    }
+    result.push_str(&compose(&segment));
+    result
 }
 
 fn compose(keys: &str) -> String {

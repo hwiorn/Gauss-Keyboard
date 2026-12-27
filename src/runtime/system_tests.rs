@@ -143,3 +143,19 @@ fn explicit_selection_chord_does_not_authorize_macros() {
     s.update_desktop(true, false, Some(44), false, None, false);
     assert!(s.dispatch(select, None, &mut sample, &mut pending).is_err());
 }
+
+#[test]
+fn inferred_profile_cannot_authorize_private_features() {
+    let mut s = Session::default();
+    s.set_test_sensor(Some(false));
+    s.update_desktop(false, false, Some(1), false, Some("org.kde.konsole"), false);
+    assert!(s.profile().coding);
+    assert!(s.restricted());
+    assert!(s.provider_target().is_none());
+    assert!(s.allows_tools());
+    let before = s.stamp();
+    s.update_desktop(false, false, None, true, None, false);
+    assert_ne!(before, s.stamp());
+    assert!(!s.allows_tools());
+    assert!(s.provider_target().is_none());
+}

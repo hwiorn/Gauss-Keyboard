@@ -10,5 +10,5 @@ Gauss retains only the normalized Cargo.toml, LICENSE-APACHE, and src tree.
 Gauss modified src/linux/wayland/client.rs to bind wl_touch when advertised,
 track the primary contact, and translate down/motion/up to GPUI mouse events.
 On cancellation or capability loss, release outside the surface rather than
-activating the pressed key. This does not provide independent multi-touch.
+activating the pressed key. A second contact on the same surface signals selection on primary motion only; it is never translated to a separate click. Seat removal cancels pending touches.
 Retain these notices and LICENSE-APACHE with redistributed binaries.

@@ -242,3 +242,40 @@ fn pending_private_transition_blocks_access_and_backspace_is_utf8_safe() {
     assert!(b.sensitive());
     assert!(s.edits().is_empty());
 }
+
+#[test]
+fn native_grapheme_delete_and_multiline_only_return() {
+    let (mut s, mut b, m) = Harness::start();
+    m.activate();
+    m.content_type(ContentHint::empty(), ContentPurpose::Normal);
+    m.surrounding_text("e\u{301}👩‍💻".into(), 3, 3);
+    m.done();
+    s.dispatch();
+    b.poll().unwrap();
+    assert!(b.key(28).is_err());
+    b.key(14).unwrap();
+    m.surrounding_text("👩‍💻".into(), 0, 0);
+    m.done();
+    s.dispatch();
+    b.poll().unwrap();
+    b.key(111).unwrap();
+    assert!(b.key(111).is_err());
+    m.content_type(ContentHint::Multiline, ContentPurpose::Normal);
+    m.done();
+    s.dispatch();
+    b.poll().unwrap();
+    b.key(28).unwrap();
+    let edits = s.edits();
+    assert!(matches!(&edits[..],[
+      Edit::DeleteSurroundingText{before_length:3,after_length:0},Edit::Commit{serial:1},
+      Edit::DeleteSurroundingText{before_length:0,after_length:11},Edit::Commit{serial:2},
+      Edit::CommitString{text},Edit::Commit{serial:3},
+    ] if text=="\n"));
+}
+
+#[test]
+fn capabilities_name_protocol_limitations() {
+    let (_, b, _) = Harness::start();
+    assert!(b.capability_notice().contains("v2"));
+    assert!(b.capability_notice().contains("shortcuts"));
+}

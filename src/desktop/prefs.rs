@@ -37,7 +37,26 @@ enum Change {
 fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg)
 }
+fn helper_args(action: &str) -> io::Result<&'static [&'static str]> {
+    match action {
+        "status" => Ok(&["status"]),
+        "activate" => Ok(&["activate", "--confirm"]),
+        "restore" => Ok(&["restore", "--confirm"]),
+        _ => Err(invalid("Unsupported integration action")),
+    }
+}
+fn provider_parts(data: &str) -> io::Result<(&str, &str)> {
+    let mut fields = data.split_whitespace();
+    match (fields.next(), fields.next(), fields.next()) {
+        (Some(url), Some(model), None) if !url.contains(['?', '#', '@']) => Ok((url, model)),
+        _ => Err(invalid("Copy endpoint and model only; no credentials")),
+    }
+}
 impl Prefs {
+    pub(super) fn open_profiles(&mut self) {
+        self.tab = 8;
+        self.confirm = None;
+    }
     pub(super) fn open_voice(&mut self) {
         self.tab = 7;
         self.confirm = None;
@@ -149,6 +168,11 @@ enum Command {
     ToggleLanguage(String),
     EditProfile(String),
     NewProfile,
+    Functions,
+    KdeStatus,
+    KdeActivate,
+    KdeRestore,
+    Provider(crate::voice::Feature, Option<crate::voice::Provider>),
     Grant(usize),
     SetScope(ContextScope),
     UndoProfile,
@@ -233,6 +257,67 @@ impl Desktop {
                 self.prefs.remember(&self.config);
                 next.profiles.entry(name).or_default();
             }
+            Command::KdeStatus | Command::KdeActivate | Command::KdeRestore => {
+                if self.preview {
+                    return Err(invalid("Unavailable in preview"));
+                }
+                let identity = std::mem::discriminant(action);
+                let action = match action {
+                    Command::KdeActivate => "activate",
+                    Command::KdeRestore => "restore",
+                    _ => "status",
+                };
+                let args = helper_args(action)?;
+                if action != "status" && confirmed != Some(identity) {
+                    self.prefs.confirm = Some(identity);
+                    return Ok(format!("Repeat to confirm KDE {action}"));
+                }
+                let exe = std::env::current_exe()?;
+                let helper = exe.with_file_name("gauss-kde");
+                let metadata = std::fs::symlink_metadata(&helper)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if !metadata.is_file()
+                        || metadata.mode() & 0o022 != 0
+                        || metadata.uid() != exe.metadata()?.uid()
+                    {
+                        return Err(invalid("Untrusted KDE helper"));
+                    }
+                }
+                let output = std::process::Command::new(helper).args(args).output()?;
+                if !output.status.success() {
+                    return Err(invalid("KDE action failed; check the session"));
+                }
+                return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+            }
+            Command::Provider(feature, provider) => {
+                if self.preview {
+                    return Err(invalid("Unavailable in preview"));
+                }
+                let app = self.prefs.profile_id();
+                if let Some(provider) = provider {
+                    if *provider == crate::voice::Provider::Byok
+                        && !next.profile("", "", Some(app)).allows(*feature)
+                    {
+                        return Err(invalid("Enable cloud master and this feature first"));
+                    }
+                    let text = paste()?;
+                    let (url, model) = provider_parts(&text)?;
+                    crate::voice::set_provider(app, *feature, *provider, url, model)
+                        .map_err(io::Error::other)?;
+                } else {
+                    crate::voice::remove_provider(app, *feature).map_err(io::Error::other)?;
+                }
+                return Ok(format!("Updated {app} · {feature:?}"));
+            }
+            Command::Functions => {
+                self.prefs.remember(&self.config);
+                next.profiles
+                    .entry(self.prefs.profile_id().into())
+                    .or_default()
+                    .set_functions(&paste()?)?;
+            }
             Command::Grant(index) => {
                 self.prefs.remember(&self.config);
                 let profile = next
@@ -281,6 +366,39 @@ impl Desktop {
                 };
                 let cancel = Arc::new(AtomicBool::new(false));
                 self.prefs.installing = Some(cancel.clone());
+                let progress = Arc::new(std::sync::atomic::AtomicU8::new(0));
+                let meter = progress.clone();
+                let token = cancel.clone();
+                if !select {
+                    cx.spawn(async move |this, cx| loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(200))
+                            .await;
+                        if this
+                            .update(cx, |s, cx| {
+                                if !s
+                                    .prefs
+                                    .installing
+                                    .as_ref()
+                                    .is_some_and(|t| Arc::ptr_eq(t, &token))
+                                {
+                                    return false;
+                                }
+                                s.status = format!(
+                                    "Installing model · {}%",
+                                    meter.load(Ordering::Relaxed)
+                                );
+                                cx.notify();
+                                true
+                            })
+                            .ok()
+                            != Some(true)
+                        {
+                            break;
+                        }
+                    })
+                    .detach();
+                }
                 let model_language = next
                     .languages
                     .first()
@@ -297,8 +415,12 @@ impl Desktop {
                                     model_language,
                                 ])
                             } else {
-                                crate::model::install(source.as_deref(), &cancel)
-                                    .map(|_| "Verified. Select the model to use it.".to_owned())
+                                crate::model::install_with_progress(
+                                    source.as_deref(),
+                                    &cancel,
+                                    |v| progress.store(v, Ordering::Relaxed),
+                                )
+                                .map(|_| "Verified. Select the model to use it.".to_owned())
                             }
                         })
                         .await;
@@ -517,6 +639,18 @@ impl Desktop {
                     }
                 }
                 panel = panel.child(toggles);
+                if p.tab == 0 && !self.preview {
+                    panel = panel.child(
+                        row()
+                            .child(button("KDE status".into(), false, Command::KdeStatus))
+                            .child(button(
+                                "Activate in KDE".into(),
+                                false,
+                                Command::KdeActivate,
+                            ))
+                            .child(button("Restore KDE".into(), false, Command::KdeRestore)),
+                    );
+                }
                 if p.tab == 0 {
                     if self.session.allows_manual_profile() {
                         let mut profiles = row().child(button(
@@ -810,10 +944,38 @@ impl Desktop {
                 }
                 panel = panel
                     .child(ids)
+                    .child(format!("Function row: {}", profile.functions.join(", ")))
+                    .child(button(
+                        "Paste keys: Ctrl, Alt, Tab".into(),
+                        false,
+                        Command::Functions,
+                    ))
                     .child("External processing permissions · master and feature must both be ON")
                     .child(grants)
                     .child("Context limit · Full includes all available field text")
                     .child(scopes);
+                if p.profile_id() != "default" && !self.preview {
+                    use crate::voice::{Feature, Provider};
+                    panel = panel
+                        .child("Copy endpoint and model, separated by a space. Never paste a key.");
+                    for f in [Feature::Voice, Feature::Prediction, Feature::Correction] {
+                        panel = panel.child(
+                            row()
+                                .child(format!("{f:?}"))
+                                .child(button(
+                                    "Set local".into(),
+                                    false,
+                                    Command::Provider(f, Some(Provider::Local)),
+                                ))
+                                .child(button(
+                                    "Set BYOK".into(),
+                                    false,
+                                    Command::Provider(f, Some(Provider::Byok)),
+                                ))
+                                .child(button("Remove".into(), false, Command::Provider(f, None))),
+                        );
+                    }
+                }
                 if p.undo.is_some() {
                     panel = panel.child(button(
                         "Undo last profile edit".into(),
@@ -886,5 +1048,20 @@ mod tests {
         s.profiles.remove("terminal");
         prefs.undo_profile(&mut s).unwrap();
         assert!(s.profiles["terminal"].coding);
+    }
+    #[test]
+    fn explicit_helper_and_provider_only() {
+        assert_eq!(
+            super::helper_args("activate").unwrap(),
+            ["activate", "--confirm"]
+        );
+        assert!(super::helper_args("remove").is_err());
+        assert!(super::provider_parts("endpoint secret model").is_err());
+        assert_eq!(
+            super::provider_parts("http://localhost/v1/chat/completions coder")
+                .unwrap()
+                .1,
+            "coder"
+        );
     }
 }

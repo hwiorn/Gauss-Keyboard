@@ -471,7 +471,11 @@ impl Styler {
 mod tests;
 
 mod local;
+pub mod stream;
 pub use local::cli;
 
 mod worker;
 pub use worker::{selected_model_ready, Update, Worker};
+
+mod provider;
+pub use provider::{remove_provider, set_provider, TextJob};

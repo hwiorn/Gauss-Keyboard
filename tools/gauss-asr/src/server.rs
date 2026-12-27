@@ -42,12 +42,9 @@ fn read_request(r: &mut impl Read) -> Result<Option<Request>> {
     Ok(Some(Request { language, pcm }))
 }
 
-fn process(path: &Path, timeout: Duration) -> Result<()> {
-    let raw = load(path)?;
-    let weights = model::Model::new(&raw)?;
-    for lang in model::LANGUAGES {
-        weights.prompt(lang)?;
-    }
+pub fn requests<T: Send + 'static>(
+    read: fn(&mut io::StdinLock<'_>) -> Result<Option<T>>,
+) -> Result<std::sync::mpsc::Receiver<Result<Option<T>>>> {
     let (tx, rx) = sync_channel(0);
     // The worker never owns model data. If the peer stalls halfway through a
     // frame, recv_timeout lets the main process exit and release the weights.
@@ -56,7 +53,7 @@ fn process(path: &Path, timeout: Duration) -> Result<()> {
         .spawn(move || {
             let mut input = io::stdin().lock();
             loop {
-                let frame = read_request(&mut input);
+                let frame = read(&mut input);
                 let done = !matches!(frame, Ok(Some(_)));
                 if tx.send(frame).is_err() || done {
                     break;
@@ -64,6 +61,16 @@ fn process(path: &Path, timeout: Duration) -> Result<()> {
             }
         })
         .context("cannot start PCM reader")?;
+    Ok(rx)
+}
+
+fn process(path: &Path, timeout: Duration) -> Result<()> {
+    let raw = load(path)?;
+    let weights = model::Model::new(&raw)?;
+    for lang in model::LANGUAGES {
+        weights.prompt(lang)?;
+    }
+    let rx = requests(|input| read_request(input))?;
     let mut output = io::stdout().lock();
     output.write_all(b"GAS1")?;
     output.flush()?;
@@ -88,7 +95,11 @@ pub fn run(path: &Path, idle: Option<&std::ffi::OsStr>) -> Result<()> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|v| (1..=60).contains(v))
         .context("idle-seconds: expected 1..=60")?;
-    match process(path, Duration::from_secs(seconds)) {
+    while_connected(process(path, Duration::from_secs(seconds)))
+}
+
+pub fn while_connected(result: Result<()>) -> Result<()> {
+    match result {
         Err(e)
             if e.downcast_ref::<io::Error>()
                 .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe) =>

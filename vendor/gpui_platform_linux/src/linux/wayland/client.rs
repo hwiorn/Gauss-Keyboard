@@ -367,6 +367,7 @@ pub(crate) struct WaylandClientState {
     wl_pointer: Option<wl_pointer::WlPointer>,
     wl_touch: Option<wl_touch::WlTouch>,
     primary_touch: Option<PrimaryTouch>,
+    touch_seat_name: Option<u32>,
     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
     pinch_scale: f32,
     wl_keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -1004,6 +1005,7 @@ impl WaylandConnection {
         let qh = event_queue.handle();
 
         let mut seat: Option<wl_seat::WlSeat> = None;
+        let mut touch_seat_name = None;
         #[allow(clippy::mutable_key_type)]
         let mut in_progress_outputs = FxHashMap::default();
         #[allow(clippy::mutable_key_type)]
@@ -1013,6 +1015,7 @@ impl WaylandConnection {
             for global in list {
                 match &global.interface[..] {
                     "wl_seat" => {
+                        touch_seat_name = Some(global.name);
                         seat = Some(globals.registry().bind::<wl_seat::WlSeat, _, _>(
                             global.name,
                             wl_seat_version(global.version)?,
@@ -1075,6 +1078,7 @@ impl WaylandConnection {
             wl_pointer: None,
             wl_touch: None,
             primary_touch: None,
+            touch_seat_name,
             wl_keyboard: None,
             pinch_gesture: None,
             pinch_scale: 1.0,
@@ -1646,8 +1650,14 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                     if let Some(wl_keyboard) = state.wl_keyboard.take() {
                         wl_keyboard.release();
                     }
+                    let cancelled = detach_touch(&mut state);
+                    state.touch_seat_name = Some(name);
                     state.wl_seat.release();
                     state.wl_seat = registry.bind::<wl_seat::WlSeat, _, _>(name, version, qh, ());
+                    if let Some((window, input)) = cancelled {
+                        drop(state);
+                        window.handle_input(input);
+                    }
                 }
                 "wl_output" => {
                     let Ok(version) = wl_output_version(version) else {
@@ -1665,6 +1675,14 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 _ => {}
             },
             wl_registry::Event::GlobalRemove { name } => {
+                if state.touch_seat_name == Some(name) {
+                    state.touch_seat_name = None;
+                    if let Some((window, input)) = detach_touch(&mut state) {
+                        drop(state);
+                        window.handle_input(input);
+                    }
+                    return;
+                }
                 let Some(id) = state.output_globals.remove(&name) else {
                     return;
                 };
@@ -1987,6 +2005,9 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
         {
             let client = state.get_client();
             let mut state = client.borrow_mut();
+            if state.touch_seat_name.is_none() || *seat != state.wl_seat {
+                return;
+            }
             if capabilities.contains(wl_seat::Capability::Keyboard) {
                 let keyboard = seat.get_keyboard(qh, ());
 
@@ -2035,17 +2056,9 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
             }
             if capabilities.contains(wl_seat::Capability::Touch) {
                 state.wl_touch.get_or_insert_with(|| seat.get_touch(qh, ()));
-            } else if let Some(touch) = state.wl_touch.take() {
-                if touch.version() >= 3 {
-                    touch.release();
-                }
-                if let Some(t) = state.primary_touch.take()
-                    && let Some(window) = get_window(&mut state, &t.surface)
-                {
-                    let input = cancelled_touch(state.modifiers);
-                    drop(state);
-                    window.handle_input(input);
-                }
+            } else if let Some((window, input)) = detach_touch(&mut state) {
+                drop(state);
+                window.handle_input(input);
             }
         }
     }
@@ -2428,8 +2441,37 @@ fn linux_button_to_gpui(button: u32) -> Option<MouseButton> {
 // Translate a single primary touch without replacing the hardware pointer focus.
 struct PrimaryTouch {
     id: i32,
+    secondary: Option<i32>,
     surface: ObjectId,
     position: Point<Pixels>,
+}
+
+fn detach_touch(
+    state: &mut RefMut<WaylandClientState>,
+) -> Option<(WaylandWindowStatePtr, PlatformInput)> {
+    if let Some(touch) = state.wl_touch.take()
+        && touch.version() >= 3
+    {
+        touch.release();
+    }
+    let t = state.primary_touch.take()?;
+    let window = get_window(state, &t.surface)?;
+    Some((window, cancelled_touch(state.modifiers)))
+}
+
+impl PrimaryTouch {
+    fn motion(&self, mut modifiers: Modifiers) -> (ObjectId, PlatformInput) {
+        // Shift is local to this pointer event. Do not emit hardware modifier keys.
+        modifiers.shift |= self.secondary.is_some();
+        (
+            self.surface.clone(),
+            PlatformInput::MouseMove(MouseMoveEvent {
+                pressed_button: Some(MouseButton::Left),
+                position: self.position,
+                modifiers,
+            }),
+        )
+    }
 }
 
 impl Dispatch<wl_touch::WlTouch, ()> for WaylandClientStatePtr {
@@ -2452,56 +2494,67 @@ impl Dispatch<wl_touch::WlTouch, ()> for WaylandClientStatePtr {
             wl_touch::Event::Down {
                 id, surface, x, y, ..
             } => {
-                if state.primary_touch.is_some() || !state.windows.contains_key(&surface.id()) {
-                    return;
-                }
-                let position = point(px(x as f32), px(y as f32));
-                state.primary_touch = Some(PrimaryTouch {
-                    id,
-                    surface: surface.id(),
-                    position,
-                });
-                (
-                    surface.id(),
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        button,
+                if let Some(t) = state.primary_touch.as_mut() {
+                    if t.surface != surface.id() || t.id == id || t.secondary.is_some() {
+                        return;
+                    }
+                    t.secondary = Some(id);
+                    t.motion(modifiers)
+                } else {
+                    if !state.windows.contains_key(&surface.id()) {
+                        return;
+                    }
+                    let position = point(px(x as f32), px(y as f32));
+                    state.primary_touch = Some(PrimaryTouch {
+                        id,
+                        secondary: None,
+                        surface: surface.id(),
                         position,
-                        modifiers,
-                        click_count: 1,
-                        first_mouse: false,
-                    }),
-                )
+                    });
+                    (
+                        surface.id(),
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button,
+                            position,
+                            modifiers,
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                    )
+                }
             }
             wl_touch::Event::Motion { id, x, y, .. } => {
                 let Some(t) = state.primary_touch.as_mut().filter(|t| t.id == id) else {
                     return;
                 };
                 t.position = point(px(x as f32), px(y as f32));
-                (
-                    t.surface.clone(),
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        pressed_button: Some(button),
-                        position: t.position,
-                        modifiers,
-                    }),
-                )
+                t.motion(modifiers)
             }
             wl_touch::Event::Up { id, .. } => {
-                if state.primary_touch.as_ref().map(|t| t.id) != Some(id) {
-                    return;
+                if let Some(t) = state
+                    .primary_touch
+                    .as_mut()
+                    .filter(|t| t.secondary == Some(id))
+                {
+                    t.secondary = None;
+                    t.motion(modifiers)
+                } else {
+                    if state.primary_touch.as_ref().map(|t| t.id) != Some(id) {
+                        return;
+                    }
+                    let Some(t) = state.primary_touch.take() else {
+                        return;
+                    };
+                    (
+                        t.surface,
+                        PlatformInput::MouseUp(MouseUpEvent {
+                            button,
+                            position: t.position,
+                            modifiers,
+                            click_count: 1,
+                        }),
+                    )
                 }
-                let Some(t) = state.primary_touch.take() else {
-                    return;
-                };
-                (
-                    t.surface,
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button,
-                        position: t.position,
-                        modifiers,
-                        click_count: 1,
-                    }),
-                )
             }
             wl_touch::Event::Cancel => {
                 let Some(t) = state.primary_touch.take() else {

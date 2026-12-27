@@ -85,6 +85,7 @@ fn help_lists_complete_entrypoints() {
         "--type",
         "--compose",
         "--diagnose",
+        "--voice stream",
     ] {
         assert!(usage.contains(flag));
     }
@@ -281,6 +282,8 @@ fn corrupt_model_import_fails_without_exposing_path() {
     assert!(!result.status.success());
     let error = String::from_utf8(result.stderr).unwrap();
     assert!(error.contains("verification"));
+    assert!(error.contains("install: 0%"));
+    assert!(!error.contains("100%"));
     assert!(!error.contains("private-path"));
 }
 

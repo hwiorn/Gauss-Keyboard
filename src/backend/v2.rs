@@ -1,5 +1,6 @@
 //! The seat-scoped v2 protocol double-buffers changes until done.
 use super::{Endpoint, State};
+use unicode_segmentation::UnicodeSegmentation;
 use wayland_client::{
     protocol::{wl_registry::WlRegistry, wl_seat::WlSeat},
     Connection, Dispatch, QueueHandle,
@@ -26,6 +27,7 @@ struct Pending {
     active: Option<bool>,
     content: Option<(u32, u32)>,
     before: Option<Option<String>>,
+    next_len: u32,
 }
 impl V2 {
     pub(super) fn register(
@@ -93,8 +95,18 @@ impl Dispatch<Method, ()> for State {
                 cursor,
                 anchor,
             } => {
+                p.next_len = 0;
                 p.before = Some(
-                    if cursor == anchor && text.is_char_boundary(cursor as usize) {
+                    if cursor == anchor
+                        && (cursor as usize == text.len()
+                            || text
+                                .grapheme_indices(true)
+                                .any(|(i, _)| i == cursor as usize))
+                    {
+                        p.next_len = text[cursor as usize..]
+                            .graphemes(true)
+                            .next()
+                            .map_or(0, |g| g.len() as u32);
                         text.truncate(cursor as usize);
                         Some(text)
                     } else {
@@ -132,6 +144,7 @@ impl Dispatch<Method, ()> for State {
                 if !focus.sensitive {
                     if let Some(before) = update.before {
                         focus.before_cursor = before;
+                        focus.next_len = update.next_len;
                     }
                 }
                 focus.serial(endpoint, v.serial);

@@ -20,7 +20,8 @@ const USAGE: &str = "Usage: gauss-keyboard <command>
   [--profile name] --type keys               Simulate a focused Korean text field locally
   [--profile name] [--pack file] --suggest text | --swipe keys
   --voice download | import-nano DIRECTORY
-  --voice status | install ID LANG MODEL_FILE | select ID
+  --voice status | install ID LANG MODEL_FILE | select ID [LANG]
+  --voice stream LANG FILE ABSOLUTE_RUNNER
   --voice pcm LANG FILE ABSOLUTE_RUNNER | record LANG SECONDS ABSOLUTE_RUNNER
   --export-settings         Write settings backup to stdout
   --diagnose                Query Wayland without sending keys
@@ -87,8 +88,17 @@ fn run(args: &[&str]) -> Result<Option<String>, String> {
         ),
         ["--voice", "download"] | ["--voice", "import-nano", _] => {
             let source = args.get(2).map(Path::new);
-            gauss_keyboard::model::install(source, &std::sync::atomic::AtomicBool::new(false))?;
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let flag = cancel.clone();
+            ctrlc::set_handler(move || flag.store(true, std::sync::atomic::Ordering::Relaxed))
+                .map_err(|_| "Cannot register installation cancellation")?;
+            gauss_keyboard::model::install_with_progress(source, &cancel, |pct| {
+                eprintln!("install: {pct}%")
+            })?;
             format!("installed: {}", gauss_keyboard::model::ID)
+        }
+        ["--voice", "stream", lang, file, runner] => {
+            return gauss_keyboard::voice::stream::cli(lang, file, runner).map(|_| None)
         }
         ["--voice", rest @ ..] => gauss_keyboard::voice::cli(
             &rest.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>(),

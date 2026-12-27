@@ -386,6 +386,16 @@ impl<'a> DecoderBlock<'a> {
 }
 
 pub fn transcribe(model: &Model<'_>, audio: &[f32], lang: &str) -> Result<String> {
+    model.decode(&infer_tokens(model, audio, lang, &[])?)
+}
+
+// Previously agreed tokens are decoder context, never generated a second time.
+pub fn infer_tokens(
+    model: &Model<'_>,
+    audio: &[f32],
+    lang: &str,
+    prefix: &[usize],
+) -> Result<Vec<usize>> {
     let memory = encode(model, audio)?;
     let mut layers = (0..4)
         .map(|i| DecoderBlock::new(model, &memory, i))
@@ -394,12 +404,14 @@ pub fn transcribe(model: &Model<'_>, audio: &[f32], lang: &str) -> Result<String
     let norm = model.vector(&format!("{DEC}.final_norm.weight"), D)?;
     let mut ids = model.prompt(lang)?.to_vec();
     let start = ids.len();
+    ids.extend(prefix);
+    let first_prediction = ids.len();
     for position in 0..511 {
         let mut x = tokens.row(ids[position]);
         for layer in &mut layers {
             layer.apply(&mut x, position);
         }
-        if position + 1 < start {
+        if position + 1 < first_prediction {
             continue;
         }
         rms(&mut x, &norm);
@@ -419,7 +431,7 @@ pub fn transcribe(model: &Model<'_>, audio: &[f32], lang: &str) -> Result<String
         }
         ids.push(next);
     }
-    model.decode(&ids[start..])
+    Ok(ids.split_off(start))
 }
 #[cfg(test)]
 mod tests {

@@ -33,6 +33,13 @@ class ReleaseWorkflow(unittest.TestCase):
                                                               GITHUB_REF_NAME=ref, VERSION="1.0.0"))
                 self.assertEqual(result.returncode == 0, ok)
 
+    def test_offline_indices_and_delivery(self):
+        steps = self.jobs["build"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        self.assertIn("packaging/offline-index.sh", commands)
+        self.assertIn("tests/packaging_delivery.py", commands)
+        self.assertIn("createrepo-c", commands)
+
     def test_gui_packaging(self):
         steps = self.jobs["build"]["steps"]
         commands = "\n".join(s.get("run", "") for s in steps)

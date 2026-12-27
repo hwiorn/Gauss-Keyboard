@@ -10,6 +10,9 @@ edit-safe and qt-safe check refusal (not a shortcut pass) plus a clean next targ
 hide toggles the app controls twice, validating only visible keys commit.
 reopen checks three focused fields separated by editor exits. It is not a hide test.
 touch injects one touch via the private KWin socket, not physical hardware.
+hold and hold-touch check q -> 1 after 650ms. select checks two fingers on Space,
+select-safe asserts refusal, not selection. cancel and drop check cancellation and driver disconnect without touch-up.
+kwrite edits a blank temporary file in a new user and network namespace.
 x11 requires Xvfb + xdotool for preview only.
 legacy uses baseline ca1ba968 coordinates, regression reproduces its y604
 candidate-row jump. Default expects a separate reserved candidate row,
@@ -18,12 +21,13 @@ the printed private temporary directory. No regular display is inherited.
 """
 from pathlib import Path
 import subprocess as sp
+import json
 import sys
 import tempfile
 
 binary = Path(sys.argv[1]).resolve(strict=True)
-if sys.argv[2:] not in [[],["x11"],["legacy"],["regression"],["edit"],["qt"],["reopen"],["touch"],["hide"],["edit-safe"],["qt-safe"]]:
-    sys.exit("usage: nested.py /path/to/gauss-keyboard [x11|legacy|regression|edit|qt|reopen|touch|hide|edit-safe|qt-safe]")
+if sys.argv[2:] not in [[],["x11"],["legacy"],["regression"],["edit"],["qt"],["reopen"],["touch"],["hide"],["edit-safe"],["qt-safe"],["select"],["select-safe"],["cancel"],["drop"],["kwrite"],["hold"],["hold-touch"]]:
+    sys.exit("usage: nested.py /path/to/gauss-keyboard [x11|legacy|regression|edit|qt|reopen|touch|hide|edit-safe|qt-safe|select|select-safe|cancel|drop|kwrite|hold|hold-touch]")
 x11 = sys.argv[2:] == ["x11"]
 d = Path(tempfile.mkdtemp(prefix="gauss-nested-",dir="/tmp"))
 print(d,flush=True)
@@ -60,7 +64,10 @@ if [[ ${GAUSS_TEST_GEOMETRY:-} = reopen ]]; then
     done
     exit 0
 fi
-if [[ ${GAUSS_TEST_GEOMETRY:-} = qt ]]; then
+if [[ ${GAUSS_TEST_GEOMETRY:-} = kwrite ]]; then
+    touch "$HOME/document.txt"
+    WAYLAND_DEBUG=client unshare -Urn kwrite "$HOME/document.txt" >result.log 2>editor.log &
+elif [[ ${GAUSS_TEST_GEOMETRY:-} = qt ]]; then
     WAYLAND_DEBUG=client kdialog --title "Gauss Qt test" --inputbox "Gauss isolated field" >result.log 2>editor.log &
 else
     WAYLAND_DEBUG=client zenity --entry --title="Gauss isolated field" --text="Gauss test" >result.log 2>editor.log &
@@ -92,6 +99,24 @@ cp fb/Xvfb_screen0 initial.xwd
 xdotool mousemove --window "$id" 50 250 click 1
 sleep 1
 cp fb/Xvfb_screen0 clicked.xwd
+xdotool mousemove --window "$id" 75 170 click 1
+sleep 0.5
+cp fb/Xvfb_screen0 candidate.xwd
+xdotool mousemove --window "$id" 785 35 click 1
+sleep 0.5
+kill "$app"
+wait "$app" || test "$?" = 143
+./gauss --settings &
+app=$!
+sleep 2
+id=$(xdotool search --onlyvisible --pid "$app" --class gauss-keyboard | head -1)
+test -n "$id"
+cp fb/Xvfb_screen0 settings.xwd
+xdotool mousemove --window "$id" 275 135 click 1
+sleep 0.5
+xdotool mousemove --window "$id" 550 135 click 1
+sleep 0.5
+cp fb/Xvfb_screen0 toggled.xwd
 ''')
     args=["xvfb-run","-a","-s",f"-screen 0 1400x960x24 -nolisten tcp -fbdir {d}/fb","dbus-run-session","--",str(d/"preview")]
 with (d/"run.log").open("w") as log:
@@ -113,6 +138,25 @@ if not x11:
         for log in ("editor.log","again.log","last.log"):
             require('set_surrounding_text("q", 1, 1)' in (d/log).read_text(), "Missing q after reactivation")
         print("Three independent targets accepted q after two focus losses")
+        sys.exit(0)
+    if sys.argv[2:] in [["select"],["select-safe"],["cancel"],["drop"]]:
+        require('set_surrounding_text("abc", 3, 3)' in editor, "Initial abc missing")
+        values=[x for x in editor.splitlines() if 'set_surrounding_text(' in x]
+        touch=[line for line in ime.splitlines() if "wl_touch#" in line or "wl_touch@" in line]
+        require(sum(".down(" in line for line in touch)>=2 and any(".motion(" in line for line in touch), "No two-touch movement")
+        if sys.argv[2] in ("cancel","drop"):
+            require(any(".cancel(" in line for line in touch), "Missing compositor cancellation")
+        if sys.argv[2]=="select":
+            require('set_surrounding_text("abc", 1, 3)' in values[-1], "Expected selection of bc")
+        else:
+            require('set_surrounding_text("abc", 3, 3)' in values[-1], "Guarded gesture changed text or cursor")
+        print("Verified touch",sys.argv[2])
+        sys.exit(0)
+    if sys.argv[2:] in [["kwrite"],["hold"],["hold-touch"]]:
+        expected="q" if sys.argv[2]=="kwrite" else "1"
+        values=[line for line in editor.splitlines() if "set_surrounding_text(" in line]
+        require(values and f'set_surrounding_text("{expected}", 1, 1)' in values[-1], "Missing editor result: "+expected)
+        print("Verified",sys.argv[2],expected)
         sys.exit(0)
     if sys.argv[2:] == ["hide"]:
         require('set_surrounding_text("qer", 3, 3)' in editor and 'commit_string("w")' not in editor, "Hidden input leaked or failed to resume")
@@ -158,4 +202,7 @@ else:
     last=(d/"clicked.xwd").read_bytes()
     if not first or first==last:
         sys.exit("No preview framebuffer response")
-    print("Isolated click changed framebuffer; inspect title to confirm q")
+    settings=json.loads((d/"config/gauss/settings.json").read_text())
+    if settings.get("show_suggestions") is not False or settings.get("hide_when_attached") is not True:
+        sys.exit("Quick settings toggles did not persist")
+    print("Quick settings persisted. Inspect clicked.xwd and candidate.xwd for candidate acceptance.")

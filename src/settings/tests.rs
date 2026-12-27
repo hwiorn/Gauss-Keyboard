@@ -213,3 +213,29 @@ fn enabled_pair_and_individual_policy() {
         .install_extension(r#"{"profiles":{"app":{"cloud_voice":true}}}"#)
         .is_err());
 }
+#[test]
+fn categorized_tools_clipboard_controls_and_functions() {
+    let mut s = Settings::default();
+    s.add_snippet("hi", "안녕하세요.").unwrap();
+    assert!(s.add_snippet("hi", "duplicate").is_err());
+    assert!(s.emoji("rocket").contains(&"🚀".to_owned()));
+    assert!(s.symbols("화살표").contains(&"→".to_owned()));
+    assert!(!s.emoji("화살표").contains(&"→".to_owned()));
+    s.record_emoji("🚀");
+    assert_eq!(s.emoji("")[0], "🚀");
+    let mut clips = Clipboard::default();
+    s.clipboard_enabled = true;
+    clips.copy(&s, "secret", true, 1);
+    clips.copy(&s, "normal", false, 2);
+    assert!(clips.pin(&s, "normal", true, 3));
+    assert!(clips.is_pinned("normal"));
+    assert!(clips.remove("normal"));
+    assert!(clips.search(&s, "", 4).is_empty());
+    clips.copy(&s, "new", false, 4);
+    clips.clear();
+    assert!(clips.search(&s, "", 4).is_empty());
+    let p = s.profiles.get_mut("coding").unwrap();
+    p.set_functions("Ctrl, Alt, Tab").unwrap();
+    assert_eq!(p.functions, ["Ctrl", "Alt", "Tab"]);
+    assert!(p.set_functions("Ctrl,,Tab").is_err());
+}
