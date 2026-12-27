@@ -185,18 +185,20 @@ impl GaussMobileEngine {
                 } else {
                     top.clone()
                 };
-            } else if self.session.is_korean() {
-                // Fallback 2: compose deduped Dubeolsik/Korean swipe keys cleanly for OOV Korean words
+            } else if self.session.is_korean() && deduped.chars().count() <= 3 {
+                // Fallback 2: only allow short (<=3 key) Korean swipes that form a single complete
+                // Hangul syllable (e.g. "gk" -> "하", "ghk" -> "화"). Never dump raw brushed jamo.
                 let layout = Layout::from_id(&self.layout).unwrap_or(Layout::Dubeolsik);
                 let mut comp = LayoutComposer::new(layout);
                 for ch in deduped.chars() {
                     comp.push(ch);
                 }
                 let text = comp.text();
-                if !text.is_empty() {
-                    let ko_sugg = self.session.suggest(&text);
-                    let best = ko_sugg.first().cloned().unwrap_or(text);
-                    committed = format!("{best} ");
+                let mut chs = text.chars();
+                if let (Some(ch), None) = (chs.next(), chs.next()) {
+                    if ('가'..='힣').contains(&ch) {
+                        committed = format!("{text} ");
+                    }
                 }
             }
         }

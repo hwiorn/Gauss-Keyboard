@@ -470,3 +470,30 @@ fn korean_dubeolsik_swipe_decodes_real_korean_words() {
         gauss_mobile_free(eng);
     }
 }
+
+#[test]
+fn korean_unmatched_noisy_swipe_never_dumps_garbage_jamo() {
+    unsafe {
+        let eng = gauss_mobile_new();
+        let ko = CString::new("ko").unwrap();
+        let dub = CString::new("dubeolsik").unwrap();
+        assert!(gauss_mobile_set_locale(eng, ko.as_ptr()));
+        assert!(gauss_mobile_set_layout(eng, dub.as_ptr()));
+
+        // Noisy interior brushed keys ("ㄷㄱ쇼ㅗㅓㅏ") must NOT dump stray jamo
+        let garbage = CString::new("drtyhjk").unwrap();
+        let ev = take_json(gauss_mobile_swipe(eng, garbage.as_ptr()));
+        assert_eq!(ev["commit"].as_str(), Some(""), "got {ev}");
+
+        // Short 2-key swipe ("gk") commits a single complete Hangul syllable (no stray jamo)
+        let short_ok = CString::new("gk").unwrap();
+        let ev2 = take_json(gauss_mobile_swipe(eng, short_ok.as_ptr()));
+        let trimmed = ev2["commit"].as_str().unwrap().trim();
+        assert!(
+            trimmed.chars().count() == 1 && trimmed.chars().all(|c| ('가'..='힣').contains(&c)),
+            "got {ev2}"
+        );
+
+        gauss_mobile_free(eng);
+    }
+}

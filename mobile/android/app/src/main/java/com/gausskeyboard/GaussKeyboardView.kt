@@ -16,11 +16,15 @@ import android.view.View
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.min
 
 /**
- * Native-grade custom Canvas keyboard view (iOS/iPadOS visual polish, automatic Light/Dark theme,
- * 4-slot multi-touch rollover, swipe trail, OpenMoa 8-way drag, spacebar trackpad + 2nd-finger
- * selection, backspace drag-delete preview, and key flick-up).
+ * Native-grade custom Canvas keyboard view with true iOS/iPadOS proportions:
+ * - Automatic Light/Dark system theme, 6dp rounded keycaps, 1.5dp bottom bevel shadow
+ * - Ergonomic centered max-width (980dp) on wide tablets/Waydroid + dedicated Split thumb islands
+ * - Working ?123 and #+= symbol layers, dual tablet Shift keys, comma/period/dismiss keys
+ * - 4-slot multi-touch rollover, glowing swipe trail, OpenMoa 8-way drag, spacebar trackpad +
+ *   2nd-finger selection, backspace drag-delete preview, and key flick-up
  */
 class GaussKeyboardView(context: Context) : View(context) {
     data class KeySpec(
@@ -32,10 +36,12 @@ class GaussKeyboardView(context: Context) : View(context) {
     )
 
     enum class ShiftState { OFF, ONCE, CAPS_LOCK }
+    enum class SymbolLayer { ALPHA, NUM_SYM, MORE_SYM }
+    enum class SizeTier { PHONE, MEDIUM, TABLET }
 
     interface Listener {
         fun onKeyToken(token: String)
-        fun onFlickText(text: String)
+        fun onLiteralText(text: String)
         fun onSwipe(path: String)
         fun onOpenMoaDrag(consonant: String, dirs: String)
         fun onBackspace()
@@ -43,9 +49,11 @@ class GaussKeyboardView(context: Context) : View(context) {
         fun onDeletePreview(count: Int)
         fun onCursorMove(dxSteps: Int, selecting: Boolean)
         fun onShiftChanged(state: ShiftState)
+        fun onSymbolLayerChanged(layer: SymbolLayer)
         fun onGlobeTap()
         fun onGlobeLongPress()
         fun onEnter()
+        fun onDismissKeyboard()
     }
 
     private data class PlacedKey(
@@ -79,13 +87,14 @@ class GaussKeyboardView(context: Context) : View(context) {
 
     var listener: Listener? = null
 
-    private var rows: List<List<KeySpec>> = emptyList()
+    private var alphaRows: List<List<KeySpec>> = emptyList()
     private var showNumberRow: Boolean = false
     private var splitMode: Boolean = false
     private var oneHandMode: Int = 0 // 0=full, -1=left, 1=right
-    private var isPhone: Boolean = true
+    private var sizeTier: SizeTier = SizeTier.PHONE
     private var activeLayoutId: String = "dubeolsik"
     private var shiftState: ShiftState = ShiftState.OFF
+    private var symbolLayer: SymbolLayer = SymbolLayer.ALPHA
     private var lastShiftTapMs: Long = 0L
 
     private val placedKeys = mutableListOf<PlacedKey>()
@@ -135,28 +144,65 @@ class GaussKeyboardView(context: Context) : View(context) {
         keyRows: List<List<KeySpec>>,
         layoutId: String,
         shift: ShiftState,
+        symbols: SymbolLayer,
         numberRow: Boolean,
         split: Boolean,
         oneHand: Int,
-        phone: Boolean,
+        tier: SizeTier,
     ) {
-        rows = keyRows
+        alphaRows = keyRows
         activeLayoutId = layoutId
         shiftState = shift
-        showNumberRow = numberRow
+        symbolLayer = symbols
+        showNumberRow = numberRow && symbols == SymbolLayer.ALPHA
         splitMode = split
         oneHandMode = oneHand
-        isPhone = phone
+        sizeTier = tier
         layoutKeys(width, height)
         requestLayout()
         invalidate()
     }
 
+    private fun activeMainRows(): List<List<KeySpec>> = when (symbolLayer) {
+        SymbolLayer.ALPHA -> alphaRows
+        SymbolLayer.NUM_SYM -> listOf(
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0").map { KeySpec(it, it, "", 1f, "sym") },
+            listOf("-", "/", ":", ";", "(", ")", "₩", "&", "@", "\"").map { KeySpec(it, it, "", 1f, "sym") },
+            listOf(
+                KeySpec("MORE_SYM", "#+=", "", 1.5f, "sym_toggle"),
+                KeySpec(".", ".", "", 1.1f, "sym"),
+                KeySpec(",", ",", "", 1.1f, "sym"),
+                KeySpec("?", "?", "", 1.1f, "sym"),
+                KeySpec("!", "!", "", 1.1f, "sym"),
+                KeySpec("'", "'", "", 1.1f, "sym"),
+                KeySpec("Backspace", "⌫", "", 1.5f, "action"),
+            ),
+        )
+        SymbolLayer.MORE_SYM -> listOf(
+            listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "=").map { KeySpec(it, it, "", 1f, "sym") },
+            listOf("_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•").map { KeySpec(it, it, "", 1f, "sym") },
+            listOf(
+                KeySpec("NUM_SYM", "123", "", 1.5f, "sym_toggle"),
+                KeySpec(".", ".", "", 1.1f, "sym"),
+                KeySpec(",", ",", "", 1.1f, "sym"),
+                KeySpec("?", "?", "", 1.1f, "sym"),
+                KeySpec("!", "!", "", 1.1f, "sym"),
+                KeySpec("'", "'", "", 1.1f, "sym"),
+                KeySpec("Backspace", "⌫", "", 1.5f, "action"),
+            ),
+        )
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val totalRows = rows.size + (if (showNumberRow) 1 else 0) + 1
-        val rowHeight = if (isPhone) dp(48f) else dp(50f)
-        val desiredH = (totalRows * rowHeight + dp(14f)).toInt()
+        val main = activeMainRows()
+        val totalRows = main.size + (if (showNumberRow) 1 else 0) + 1
+        val rowHeight = when (sizeTier) {
+            SizeTier.TABLET -> dp(56f)
+            SizeTier.MEDIUM -> dp(52f)
+            SizeTier.PHONE -> dp(48f)
+        }
+        val desiredH = (totalRows * rowHeight + dp(18f)).toInt()
         setMeasuredDimension(w, resolveSize(desiredH, heightMeasureSpec))
     }
 
@@ -167,38 +213,32 @@ class GaussKeyboardView(context: Context) : View(context) {
 
     private fun layoutKeys(viewW: Int, viewH: Int) {
         placedKeys.clear()
-        if (viewW <= 0 || viewH <= 0 || rows.isEmpty()) return
+        val main = activeMainRows()
+        if (viewW <= 0 || viewH <= 0 || main.isEmpty()) return
 
-        val padX = dp(4f)
-        val padY = dp(6f)
-        val gapX = dp(5f)
-        val gapY = dp(7f)
+        val padX = dp(6f)
+        val padY = dp(7f)
+        val gapX = dp(6f)
+        val gapY = dp(8f)
 
-        val usableW = when (oneHandMode) {
-            -1, 1 -> viewW * 0.78f
-            else -> viewW.toFloat()
-        }
-        val originX = when (oneHandMode) {
-            1 -> viewW - usableW
-            else -> 0f
-        }
+        val isTablet = sizeTier == SizeTier.TABLET
+        val isCompactKeypad = symbolLayer == SymbolLayer.ALPHA && main.all { it.size <= 4 }
+        val isSplit = splitMode && isTablet && !isCompactKeypad
 
         val allRows = mutableListOf<List<KeySpec>>()
         if (showNumberRow) {
-            allRows.add("1234567890".map { KeySpec(it.toString(), it.toString(), "", 1f, "char") })
+            allRows.add("1234567890".map { KeySpec(it.toString(), it.toString(), "", 1f, "sym") })
         }
 
-        val isCompactKeypad = rows.all { it.size <= 4 }
-        rows.forEachIndexed { idx, row ->
-            if (!isCompactKeypad && idx == rows.lastIndex) {
-                val shiftLabel = when (shiftState) {
-                    ShiftState.OFF -> "⇧"
-                    ShiftState.ONCE -> "⇧"
-                    ShiftState.CAPS_LOCK -> "⇪"
-                }
+        main.forEachIndexed { idx, row ->
+            if (symbolLayer == SymbolLayer.ALPHA && !isCompactKeypad && idx == main.lastIndex) {
+                val shiftLabel = if (shiftState == ShiftState.CAPS_LOCK) "⇪" else "⇧"
                 val augmented = mutableListOf<KeySpec>()
                 augmented.add(KeySpec("Shift", shiftLabel, "", 1.5f, "mod"))
                 augmented.addAll(row)
+                if (isTablet) {
+                    augmented.add(KeySpec("Shift", shiftLabel, "", 1.2f, "mod"))
+                }
                 augmented.add(KeySpec("Backspace", "⌫", "", 1.5f, "action"))
                 allRows.add(augmented)
             } else {
@@ -206,51 +246,109 @@ class GaussKeyboardView(context: Context) : View(context) {
             }
         }
 
-        // Bottom control row
+        // Bottom row (iPhone / iPadOS geometry)
+        val symLabel = if (symbolLayer == SymbolLayer.ALPHA) "?123" else "ABC"
         val bottomRow = mutableListOf<KeySpec>()
-        bottomRow.add(KeySpec("Globe", "🌐", "", 1.3f, "globe"))
-        if (isCompactKeypad) {
-            bottomRow.add(KeySpec("Backspace", "⌫", "", 1.3f, "action"))
-        }
-        if (splitMode && !isCompactKeypad) {
+        if (isSplit) {
+            bottomRow.add(KeySpec("SYM_ROOT", symLabel, "", 1.3f, "sym_toggle"))
+            bottomRow.add(KeySpec("Globe", "🌐", "", 1.1f, "globe"))
             bottomRow.add(KeySpec(" ", "Space", "", 2.4f, "space"))
-            bottomRow.add(KeySpec(" ", "Space", "", 2.4f, "space"))
+            // Right island starts at index 3
+            bottomRow.add(KeySpec(" ", "Space", "", 2.2f, "space"))
+            bottomRow.add(KeySpec(",", ",", "", 0.9f, "sym"))
+            bottomRow.add(KeySpec(".", ".", "", 0.9f, "sym"))
+            bottomRow.add(KeySpec("Enter", "↵", "", 1.3f, "enter"))
+            bottomRow.add(KeySpec("Dismiss", "⌄", "", 1.0f, "dismiss"))
         } else {
-            bottomRow.add(KeySpec(" ", "Space", "", 4.4f, "space"))
+            bottomRow.add(KeySpec("SYM_ROOT", symLabel, "", 1.3f, "sym_toggle"))
+            bottomRow.add(KeySpec("Globe", "🌐", "", 1.1f, "globe"))
+            if (isCompactKeypad) {
+                bottomRow.add(KeySpec("Backspace", "⌫", "", 1.2f, "action"))
+            } else {
+                bottomRow.add(KeySpec(",", ",", "", 0.9f, "sym"))
+            }
+            bottomRow.add(KeySpec(" ", "Space", "", 4.2f, "space"))
+            bottomRow.add(KeySpec(".", ".", "", 0.9f, "sym"))
+            bottomRow.add(KeySpec("Enter", "↵", "", 1.4f, "enter"))
+            if (isTablet) {
+                bottomRow.add(KeySpec("Dismiss", "⌄", "", 1.1f, "dismiss"))
+            }
         }
-        bottomRow.add(KeySpec("Enter", "↵", "", 1.6f, "enter"))
         allRows.add(bottomRow)
 
         val rowCount = allRows.size
         val availH = (viewH - padY * 2 - gapY * (rowCount - 1)).coerceAtLeast(1f)
         val rowH = availH / rowCount
 
-        val splitGapW = if (splitMode && !isCompactKeypad) usableW * 0.16f else 0f
-        val isQwertyStagger = !isCompactKeypad && rows.size >= 3 && rows[0].size == 10 && rows[1].size == 9
+        if (isSplit) {
+            // Ergonomic left & right thumb islands anchored near left/right edges (max 400dp each)
+            val edgeMargin = dp(12f)
+            val islandW = min((viewW - edgeMargin * 2) * 0.43f, dp(400f))
+            val leftStart = edgeMargin
+            val rightStart = viewW - edgeMargin - islandW
+
+            allRows.forEachIndexed { rIdx, row ->
+                val top = padY + rIdx * (rowH + gapY)
+                val splitIdx = if (rIdx == allRows.lastIndex) 3 else (row.size + 1) / 2
+                placeSpan(row.subList(0, splitIdx), leftStart, islandW, top, rowH, gapX)
+                placeSpan(row.subList(splitIdx, row.size), rightStart, islandW, top, rowH, gapX)
+            }
+            return
+        }
+
+        // Docked / One-Hand ergonomic width capping (max 980dp centered on wide tablets/Waydroid)
+        val usableW = when (oneHandMode) {
+            -1, 1 -> min(viewW * 0.78f, dp(520f))
+            else -> if (isTablet) min(viewW.toFloat(), dp(980f)) else viewW.toFloat()
+        }
+        val originX = when (oneHandMode) {
+            -1 -> 0f
+            1 -> viewW - usableW
+            else -> (viewW - usableW) * 0.5f
+        }
+
+        val isQwertyStagger =
+            symbolLayer == SymbolLayer.ALPHA &&
+                !isCompactKeypad &&
+                main.size >= 3 &&
+                main[0].size == 10 &&
+                main[1].size == 9
         val secondAlphaRowIndex = (if (showNumberRow) 1 else 0) + 1
 
         allRows.forEachIndexed { rIdx, row ->
             val top = padY + rIdx * (rowH + gapY)
-            val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
-            val staggerInset = if (isQwertyStagger && rIdx == secondAlphaRowIndex && !splitMode) {
+            val staggerInset = if (isQwertyStagger && rIdx == secondAlphaRowIndex) {
                 (usableW - padX * 2) * 0.045f
             } else {
                 0f
             }
-            val rowLeft = originX + padX + staggerInset
-            val rowWidth = (usableW - padX * 2 - staggerInset * 2 - splitGapW).coerceAtLeast(1f)
-            val netKeysW = (rowWidth - gapX * (row.size - 1).coerceAtLeast(0)).coerceAtLeast(1f)
-            val splitMid = (row.size + 1) / 2
+            placeSpan(
+                row,
+                originX + padX + staggerInset,
+                (usableW - padX * 2 - staggerInset * 2).coerceAtLeast(1f),
+                top,
+                rowH,
+                gapX,
+            )
+        }
+    }
 
-            var curX = rowLeft
-            row.forEachIndexed { cIdx, spec ->
-                if (splitGapW > 0f && cIdx == splitMid) {
-                    curX += splitGapW
-                }
-                val kw = netKeysW * (spec.weight / totalWeight)
-                placedKeys.add(PlacedKey(spec, RectF(curX, top, curX + kw, top + rowH)))
-                curX += kw + gapX
-            }
+    private fun placeSpan(
+        row: List<KeySpec>,
+        startX: Float,
+        spanW: Float,
+        top: Float,
+        rowH: Float,
+        gapX: Float,
+    ) {
+        if (row.isEmpty()) return
+        val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
+        val netKeysW = (spanW - gapX * (row.size - 1).coerceAtLeast(0)).coerceAtLeast(1f)
+        var curX = startX
+        for (spec in row) {
+            val kw = netKeysW * (spec.weight / totalWeight)
+            placedKeys.add(PlacedKey(spec, RectF(curX, top, curX + kw, top + rowH)))
+            curX += kw + gapX
         }
     }
 
@@ -268,7 +366,7 @@ class GaussKeyboardView(context: Context) : View(context) {
         val shadowBg = Color.parseColor(if (dark) "#101012" else "#8E939B")
         val enterBg = Color.parseColor(if (dark) "#0A84FF" else "#007AFF")
         val inkColor = Color.parseColor(if (dark) "#F9FAFB" else "#111827")
-        val subColor = Color.parseColor(if (dark) "#9CA3AF" else "#6B7280")
+        val subColor = Color.parseColor(if (dark) "#A1A1AA" else "#6B7280")
 
         canvas.drawColor(trayBg)
 
@@ -276,52 +374,47 @@ class GaussKeyboardView(context: Context) : View(context) {
         val bevel = dp(1.5f)
         val pressedKeys = strokes.values.map { it.startKey }.toSet()
 
-        textPaint.textSize = sp(if (isPhone) 18f else 17f)
-        subPaint.textSize = sp(10f)
+        subPaint.textSize = sp(11f)
 
         for (pk in placedKeys) {
             val isPressed = pk in pressedKeys
             val isShiftActive = pk.spec.role == "mod" && shiftState != ShiftState.OFF
+            val isUtility = pk.spec.role in setOf("mod", "action", "globe", "sym_toggle", "dismiss")
 
-            // 1.5dp bottom shadow bevel
             scratchRect.set(pk.rect.left, pk.rect.top + bevel, pk.rect.right, pk.rect.bottom + bevel)
             shadowPaint.color = shadowBg
             canvas.drawRoundRect(scratchRect, radius, radius, shadowPaint)
 
-            // Keycap surface
             keyPaint.color = when {
                 pk.spec.role == "enter" -> enterBg
                 isShiftActive -> modActiveBg
                 isPressed -> keyPressedBg
-                pk.spec.role == "mod" || pk.spec.role == "action" || pk.spec.role == "globe" -> modBg
+                isUtility -> modBg
                 else -> keyBg
             }
             canvas.drawRoundRect(pk.rect, radius, radius, keyPaint)
 
-            // Top-right flick sub-label
             if (pk.spec.sub.isNotEmpty() && pk.spec.role == "char") {
                 subPaint.color = subColor
                 canvas.drawText(
                     pk.spec.sub,
-                    pk.rect.right - dp(4f),
-                    pk.rect.top + dp(12f),
+                    pk.rect.right - dp(5f),
+                    pk.rect.top + dp(13f),
                     subPaint,
                 )
             }
 
-            // Primary centered keycap label
             textPaint.color = if (pk.spec.role == "enter" || isShiftActive) Color.WHITE else inkColor
             textPaint.textSize = when {
                 pk.spec.label.length >= 4 -> sp(13f)
                 pk.spec.label.length == 3 -> sp(14f)
-                else -> sp(if (isPhone) 18f else 17f)
+                else -> sp(if (sizeTier == SizeTier.PHONE) 18f else 19f)
             }
             val fm = textPaint.fontMetrics
             val baseline = pk.rect.centerY() - (fm.ascent + fm.descent) * 0.5f
             canvas.drawText(pk.spec.label, pk.rect.centerX(), baseline, textPaint)
         }
 
-        // Glowing swipe trail
         if (showTrail) {
             trailGlowPaint.color = Color.argb(95, 10, 132, 255)
             trailGlowPaint.strokeWidth = dp(10f)
@@ -333,11 +426,11 @@ class GaussKeyboardView(context: Context) : View(context) {
         }
 
         // Phone floating key-press magnifier popup
-        if (isPhone) {
+        if (sizeTier == SizeTier.PHONE) {
             for (stroke in strokes.values) {
                 if (stroke.mode != GestureMode.TAP || stroke.committedEarly) continue
                 val pk = stroke.startKey
-                if (pk.spec.role != "char") continue
+                if (pk.spec.role != "char" && pk.spec.role != "sym") continue
                 val popW = pk.rect.width() * 1.35f
                 val popH = pk.rect.height() * 1.15f
                 val left = (pk.rect.centerX() - popW * 0.5f).coerceIn(dp(2f), width - popW - dp(2f))
@@ -390,23 +483,30 @@ class GaussKeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = event.getX(actionIndex)
                 val y = event.getY(actionIndex)
-                val hit = hitKey(x, y) ?: return true
+                // Strict rect hit inside tray margins so dead-space clicks don't fire random keys
+                val hit = placedKeys.firstOrNull { it.rect.contains(x, y) } ?: hitKey(x, y) ?: return true
 
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
 
-                // If a Spacebar trackpad stroke is already active, a 2nd finger activates selection
-                // without aborting the primary Spacebar stroke.
                 if (strokes.values.any { it.mode == GestureMode.SPACE_TRACKPAD }) {
                     invalidate()
                     return true
                 }
 
-                // 4-slot multi-touch rollover: commit earlier pending char tap immediately in press order.
-                if (hit.spec.role == "char") {
+                // 4-slot multi-touch rollover: commit earlier pending char/sym tap immediately
+                if (hit.spec.role == "char" || hit.spec.role == "sym") {
                     for (prev in strokes.values) {
-                        if (!prev.committedEarly && prev.mode == GestureMode.TAP && prev.startKey.spec.role == "char") {
-                            prev.committedEarly = true
-                            listener?.onKeyToken(prev.startKey.spec.token)
+                        if (!prev.committedEarly && prev.mode == GestureMode.TAP) {
+                            when (prev.startKey.spec.role) {
+                                "char" -> {
+                                    prev.committedEarly = true
+                                    listener?.onKeyToken(prev.startKey.spec.token)
+                                }
+                                "sym" -> {
+                                    prev.committedEarly = true
+                                    listener?.onLiteralText(prev.startKey.spec.token)
+                                }
+                            }
                         }
                     }
                 }
@@ -477,7 +577,7 @@ class GaussKeyboardView(context: Context) : View(context) {
                             }
                         }
 
-                        role == "char" && activeLayoutId == "openmoa" && !stroke.committedEarly -> {
+                        role == "char" && activeLayoutId == "openmoa" && symbolLayer == SymbolLayer.ALPHA && !stroke.committedEarly -> {
                             val dir = classifyDir(x - stroke.anchorX, y - stroke.anchorY)
                             if (dir != null && stroke.moaDirs.lastOrNull() != dir) {
                                 stroke.mode = GestureMode.OPENMOA_DRAG
@@ -487,8 +587,7 @@ class GaussKeyboardView(context: Context) : View(context) {
                             }
                         }
 
-                        role == "char" && !stroke.committedEarly -> {
-                            // Strict rect hit-testing during drag so Split-mode center gaps never add bogus keys.
+                        role == "char" && symbolLayer == SymbolLayer.ALPHA && !stroke.committedEarly -> {
                             val curKey = placedKeys.firstOrNull { it.rect.contains(x, y) }
                             if (curKey != null && curKey.spec.role == "char" && curKey.spec.token != stroke.swipeKeys.lastOrNull()) {
                                 val dist = hypot(dxTotal, dyTotal)
@@ -575,7 +674,7 @@ class GaussKeyboardView(context: Context) : View(context) {
                         listener?.onKeyToken("${spec.token}^")
                         return
                     } else if (spec.sub.isNotEmpty()) {
-                        listener?.onFlickText(spec.sub)
+                        listener?.onLiteralText(spec.sub)
                         return
                     }
                 }
@@ -599,14 +698,23 @@ class GaussKeyboardView(context: Context) : View(context) {
                 shiftState = next
                 listener?.onShiftChanged(next)
             }
-            "action" -> {
-                if (spec.token == "Backspace") listener?.onBackspace()
+            "sym_toggle" -> {
+                val next = when (spec.token) {
+                    "SYM_ROOT" -> if (symbolLayer == SymbolLayer.ALPHA) SymbolLayer.NUM_SYM else SymbolLayer.ALPHA
+                    "MORE_SYM" -> SymbolLayer.MORE_SYM
+                    "NUM_SYM" -> SymbolLayer.NUM_SYM
+                    else -> SymbolLayer.ALPHA
+                }
+                symbolLayer = next
+                listener?.onSymbolLayerChanged(next)
             }
+            "sym" -> listener?.onLiteralText(spec.token)
+            "action" -> if (spec.token == "Backspace") listener?.onBackspace()
             "globe" -> listener?.onGlobeTap()
             "enter" -> listener?.onEnter()
+            "dismiss" -> listener?.onDismissKeyboard()
             "space" -> listener?.onKeyToken(" ")
             "char" -> {
-                // Flick-up gesture: short upward swipe commits top-right sub symbol or flick token
                 val isFlickUp = dy < -dp(24f) && abs(dy) > abs(dx) * 1.3f
                 val isFlickDown = dy > dp(24f) && abs(dy) > abs(dx) * 1.3f
                 if (isFlickUp && (activeLayoutId == "cheonjiin-flick" || activeLayoutId == "naratgul-flick")) {
@@ -614,7 +722,7 @@ class GaussKeyboardView(context: Context) : View(context) {
                 } else if (isFlickDown && (activeLayoutId == "cheonjiin-flick" || activeLayoutId == "naratgul-flick")) {
                     listener?.onKeyToken("${spec.token}_")
                 } else if (isFlickUp && spec.sub.isNotEmpty()) {
-                    listener?.onFlickText(spec.sub)
+                    listener?.onLiteralText(spec.sub)
                 } else {
                     listener?.onKeyToken(spec.token)
                 }

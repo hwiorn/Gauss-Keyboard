@@ -2,6 +2,7 @@ package com.gausskeyboard
 
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
 import android.util.TypedValue
@@ -15,11 +16,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.min
 
 /**
  * Responsive Android InputMethodService backed by pure-Rust libgauss_mobile_ffi.so
  * and the iOS/iPadOS-grade GaussKeyboardView Canvas surface.
- * 43 locales, 28 layouts, swipe/glide, OpenMoa 8-way drag, spacebar trackpad, zero C++ runtime.
+ * 43 locales, 28 layouts, ?123/#+= symbol layers, swipe/glide, OpenMoa 8-way drag,
+ * spacebar trackpad + 2nd-finger selection, zero C++ runtime.
  */
 class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener {
     private data class LocaleEntry(
@@ -35,7 +38,6 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         val category: String,
     )
 
-    private enum class FormFactor { PHONE, MEDIUM, TABLET }
     private enum class LayoutPosture { DOCKED, SPLIT, ONE_HAND_LEFT, ONE_HAND_RIGHT }
     private enum class DrawerMode { NONE, LOCALES, LAYOUTS }
 
@@ -47,6 +49,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     private var previousLocale: String = "en"
     private var currentLayout: String = "dubeolsik"
     private var shiftState: GaussKeyboardView.ShiftState = GaussKeyboardView.ShiftState.OFF
+    private var symbolLayer: GaussKeyboardView.SymbolLayer = GaussKeyboardView.SymbolLayer.ALPHA
     private var ctrlActive: Boolean = false
     private var altActive: Boolean = false
     private var isSensitiveField: Boolean = false
@@ -56,10 +59,15 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     private var statusOverride: String = ""
 
     private var rootLayout: LinearLayout? = null
+    private var accessoryWrapper: LinearLayout? = null
     private var accessoryBar: LinearLayout? = null
+    private var codingWrapper: LinearLayout? = null
     private var codingStrip: LinearLayout? = null
     private var drawerContainer: LinearLayout? = null
     private var keyboardView: GaussKeyboardView? = null
+
+    /** Never cover the underlying app with Android's fullscreen extract EditText box. */
+    override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -88,18 +96,31 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     override fun onCreateInputView(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
         }
 
+        val accWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
         val accBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setPadding(dp(8), dp(5), dp(8), dp(4))
+        }
+        accWrap.addView(accBar)
+
+        val codWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
         }
         val coding = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setPadding(dp(6), dp(3), dp(6), dp(3))
         }
+        codWrap.addView(coding)
+
         val drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -108,13 +129,15 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             listener = this@GaussInputMethodService
         }
 
-        root.addView(accBar)
-        root.addView(coding)
-        root.addView(drawer)
-        root.addView(kbd)
+        root.addView(accWrap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(codWrap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(drawer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(kbd, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         rootLayout = root
+        accessoryWrapper = accWrap
         accessoryBar = accBar
+        codingWrapper = codWrap
         codingStrip = coding
         drawerContainer = drawer
         keyboardView = kbd
@@ -150,6 +173,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             else -> "text"
         }
         GaussNative.setCategory(engineHandle, category)
+        symbolLayer = if (category == "number") GaussKeyboardView.SymbolLayer.NUM_SYM else GaussKeyboardView.SymbolLayer.ALPHA
         activeSuggestions = emptyList()
         statusOverride = ""
         applyActiveLocaleAndLayout()
@@ -161,6 +185,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             GaussNative.reset(engineHandle)
         }
         shiftState = GaussKeyboardView.ShiftState.OFF
+        symbolLayer = GaussKeyboardView.SymbolLayer.ALPHA
         ctrlActive = false
         altActive = false
         drawerMode = DrawerMode.NONE
@@ -188,9 +213,10 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         }
     }
 
-    override fun onFlickText(text: String) {
-        if (engineHandle == 0L) return
-        applyEvent(GaussNative.commit(engineHandle))
+    override fun onLiteralText(text: String) {
+        if (engineHandle != 0L) {
+            applyEvent(GaussNative.commit(engineHandle))
+        }
         currentInputConnection?.commitText(text, 1)
     }
 
@@ -211,9 +237,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
     override fun onDeleteWords(count: Int) {
         val ic = currentInputConnection ?: return
-        if (engineHandle != 0L) {
-            applyEvent(GaussNative.commit(engineHandle))
-        }
+        if (engineHandle != 0L) applyEvent(GaussNative.commit(engineHandle))
         val before = ic.getTextBeforeCursor(256, 0)?.toString() ?: return
         if (before.isEmpty()) return
         var idx = before.length
@@ -224,9 +248,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             remaining--
         }
         val deleteLen = before.length - idx
-        if (deleteLen > 0) {
-            ic.deleteSurroundingText(deleteLen, 0)
-        }
+        if (deleteLen > 0) ic.deleteSurroundingText(deleteLen, 0)
     }
 
     override fun onDeletePreview(count: Int) {
@@ -236,9 +258,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
     override fun onCursorMove(dxSteps: Int, selecting: Boolean) {
         val ic = currentInputConnection ?: return
-        if (engineHandle != 0L) {
-            applyEvent(GaussNative.commit(engineHandle))
-        }
+        if (engineHandle != 0L) applyEvent(GaussNative.commit(engineHandle))
         val keyCode = if (dxSteps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
         val meta = if (selecting) KeyEvent.META_SHIFT_ON else 0
         repeat(kotlin.math.abs(dxSteps).coerceAtMost(16)) {
@@ -249,6 +269,11 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
     override fun onShiftChanged(state: GaussKeyboardView.ShiftState) {
         shiftState = state
+        refreshKeyboardSurface()
+    }
+
+    override fun onSymbolLayerChanged(layer: GaussKeyboardView.SymbolLayer) {
+        symbolLayer = layer
         refreshKeyboardSurface()
     }
 
@@ -263,22 +288,33 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
     }
 
     override fun onEnter() {
-        if (engineHandle != 0L) {
-            applyEvent(GaussNative.commit(engineHandle))
-        }
+        if (engineHandle != 0L) applyEvent(GaussNative.commit(engineHandle))
         val ic = currentInputConnection ?: return
         ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
     }
 
+    override fun onDismissKeyboard() {
+        requestHideSelf(0)
+    }
+
     // --- Catalog & Layout State ---
 
-    private fun currentFormFactor(): FormFactor {
+    private fun currentSizeTier(): GaussKeyboardView.SizeTier {
         val widthDp = resources.configuration.screenWidthDp
         return when {
-            widthDp >= 840 -> FormFactor.TABLET
-            widthDp >= 600 -> FormFactor.MEDIUM
-            else -> FormFactor.PHONE
+            widthDp >= 840 -> GaussKeyboardView.SizeTier.TABLET
+            widthDp >= 600 -> GaussKeyboardView.SizeTier.MEDIUM
+            else -> GaussKeyboardView.SizeTier.PHONE
+        }
+    }
+
+    private fun ergonomicBarWidthPx(): Int {
+        val screenPx = resources.displayMetrics.widthPixels
+        return if (currentSizeTier() == GaussKeyboardView.SizeTier.TABLET) {
+            min(screenPx, dp(980))
+        } else {
+            LinearLayout.LayoutParams.MATCH_PARENT
         }
     }
 
@@ -353,6 +389,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         previousLocale = currentLocale
         currentLocale = newLocale
         shiftState = GaussKeyboardView.ShiftState.OFF
+        symbolLayer = GaussKeyboardView.SymbolLayer.ALPHA
         drawerMode = DrawerMode.NONE
         activeSuggestions = emptyList()
         applyActiveLocaleAndLayout()
@@ -363,15 +400,16 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         if (engineHandle != 0L) applyEvent(GaussNative.commit(engineHandle))
         currentLayout = newLayout
         shiftState = GaussKeyboardView.ShiftState.OFF
+        symbolLayer = GaussKeyboardView.SymbolLayer.ALPHA
         drawerMode = DrawerMode.NONE
         applyActiveLocaleAndLayout()
         rebuildAll()
     }
 
     private fun cyclePosture() {
-        val ff = currentFormFactor()
-        posture = when (ff) {
-            FormFactor.TABLET -> when (posture) {
+        val tier = currentSizeTier()
+        posture = when (tier) {
+            GaussKeyboardView.SizeTier.TABLET -> when (posture) {
                 LayoutPosture.DOCKED -> LayoutPosture.SPLIT
                 LayoutPosture.SPLIT -> LayoutPosture.ONE_HAND_LEFT
                 LayoutPosture.ONE_HAND_LEFT -> LayoutPosture.ONE_HAND_RIGHT
@@ -388,6 +426,13 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
     // --- UI Rendering ---
 
+    private fun roundedPill(bgColor: Int, radiusDp: Float = 6f): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp)
+            setColor(bgColor)
+        }
+
     private fun rebuildAll() {
         val dark = isDarkTheme()
         val barBg = Color.parseColor(if (dark) "#1C1C1E" else "#D1D5DB")
@@ -400,13 +445,13 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
     private fun rebuildAccessoryBar() {
         val bar = accessoryBar ?: return
+        bar.layoutParams = LinearLayout.LayoutParams(ergonomicBarWidthPx(), LinearLayout.LayoutParams.WRAP_CONTENT)
         bar.removeAllViews()
         val dark = isDarkTheme()
         val ink = Color.parseColor(if (dark) "#F9FAFB" else "#111827")
         val muted = Color.parseColor(if (dark) "#9CA3AF" else "#4B5563")
         val divColor = Color.parseColor(if (dark) "#38383A" else "#B0B5BD")
 
-        // Centered 3-slot suggestion bar (or crisp status label)
         val centerStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -443,7 +488,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                         }
                     }
                 }
-                centerStrip.addView(btn, LinearLayout.LayoutParams(0, dp(32), 1f))
+                centerStrip.addView(btn, LinearLayout.LayoutParams(0, dp(34), 1f))
             }
         } else {
             val locName = locales.firstOrNull { it.id == currentLocale }?.name ?: currentLocale
@@ -453,31 +498,30 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                 TextView(this).apply {
                     text = if (isSensitiveField) "$info · Private" else info
                     setTextColor(muted)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     gravity = Gravity.CENTER
                 },
             )
         }
-        bar.addView(centerStrip, LinearLayout.LayoutParams(0, dp(34), 1f))
+        bar.addView(centerStrip, LinearLayout.LayoutParams(0, dp(36), 1f))
 
-        // Compact right-side icon buttons: 🌐 (43 locales), ⌨ (28 layouts), ⊟ (posture)
-        val iconBg = Color.parseColor(if (dark) "#2C2C2E" else "#BFC4CC")
+        val iconBg = Color.parseColor(if (dark) "#2C2C2E" else "#ADB3BC")
         val activeBg = Color.parseColor(if (dark) "#0A84FF" else "#007AFF")
 
         bar.addView(
-            makeIconChip("🌐", if (drawerMode == DrawerMode.LOCALES) activeBg else iconBg, ink) {
+            makeIconChip("🌐", if (drawerMode == DrawerMode.LOCALES) activeBg else iconBg, if (drawerMode == DrawerMode.LOCALES) Color.WHITE else ink) {
                 drawerMode = if (drawerMode == DrawerMode.LOCALES) DrawerMode.NONE else DrawerMode.LOCALES
                 rebuildAll()
             },
         )
         bar.addView(
-            makeIconChip("⌨", if (drawerMode == DrawerMode.LAYOUTS) activeBg else iconBg, ink) {
+            makeIconChip("⌨", if (drawerMode == DrawerMode.LAYOUTS) activeBg else iconBg, if (drawerMode == DrawerMode.LAYOUTS) Color.WHITE else ink) {
                 drawerMode = if (drawerMode == DrawerMode.LAYOUTS) DrawerMode.NONE else DrawerMode.LAYOUTS
                 rebuildAll()
             },
         )
         bar.addView(
-            makeIconChip("⊟", if (posture != LayoutPosture.DOCKED) activeBg else iconBg, ink) {
+            makeIconChip("⊟", if (posture != LayoutPosture.DOCKED) activeBg else iconBg, if (posture != LayoutPosture.DOCKED) Color.WHITE else ink) {
                 cyclePosture()
             },
         )
@@ -485,14 +529,17 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
     private fun rebuildCodingStrip() {
         val strip = codingStrip ?: return
+        val wrap = codingWrapper ?: return
         strip.removeAllViews()
-        if (currentFormFactor() != FormFactor.TABLET || drawerMode != DrawerMode.NONE) {
-            strip.visibility = View.GONE
+        if (currentSizeTier() != GaussKeyboardView.SizeTier.TABLET || drawerMode != DrawerMode.NONE) {
+            wrap.visibility = View.GONE
             return
         }
-        strip.visibility = View.VISIBLE
+        wrap.visibility = View.VISIBLE
+        strip.layoutParams = LinearLayout.LayoutParams(ergonomicBarWidthPx(), LinearLayout.LayoutParams.WRAP_CONTENT)
+
         val dark = isDarkTheme()
-        val pillBg = Color.parseColor(if (dark) "#2C2C2E" else "#BFC4CC")
+        val pillBg = Color.parseColor(if (dark) "#2C2C2E" else "#ADB3BC")
         val activeBg = Color.parseColor(if (dark) "#0A84FF" else "#007AFF")
         val ink = Color.parseColor(if (dark) "#F9FAFB" else "#111827")
 
@@ -519,15 +566,16 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                 isAllCaps = false
                 setTextColor(if (active) Color.WHITE else ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setBackgroundColor(if (active) activeBg else pillBg)
+                background = roundedPill(if (active) activeBg else pillBg, 6f)
                 setPadding(dp(2), dp(2), dp(2), dp(2))
                 minimumWidth = 0
                 minimumHeight = 0
+                stateListAnimator = null
                 setOnClickListener { action() }
             }
             strip.addView(
                 btn,
-                LinearLayout.LayoutParams(0, dp(32), 1f).apply { setMargins(dp(3), 0, dp(3), 0) },
+                LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(3), 0, dp(3), 0) },
             )
         }
     }
@@ -549,13 +597,15 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
         val ink = Color.parseColor(if (dark) "#F9FAFB" else "#111827")
 
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
+            layoutParams = LinearLayout.LayoutParams(ergonomicBarWidthPx(), dp(240)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
         }
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val cols = when (currentFormFactor()) {
-            FormFactor.TABLET -> 4
-            FormFactor.MEDIUM -> 3
-            FormFactor.PHONE -> 2
+        val cols = when (currentSizeTier()) {
+            GaussKeyboardView.SizeTier.TABLET -> 4
+            GaussKeyboardView.SizeTier.MEDIUM -> 3
+            GaussKeyboardView.SizeTier.PHONE -> 2
         }
 
         when (drawerMode) {
@@ -569,7 +619,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                             makeDrawerItem("${loc.name} (${loc.id})$rtlTag", if (active) activeBg else itemBg, if (active) Color.WHITE else ink) {
                                 switchLocale(loc.id)
                             },
-                            LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) },
+                            LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
                         )
                     }
                     grid.addView(row)
@@ -584,7 +634,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
                             makeDrawerItem(lay.name, if (active) activeBg else itemBg, if (active) Color.WHITE else ink) {
                                 switchLayout(lay.id)
                             },
-                            LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) },
+                            LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
                         )
                     }
                     grid.addView(row)
@@ -598,7 +648,7 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
 
     private fun refreshKeyboardSurface() {
         val kbd = keyboardView ?: return
-        val ff = currentFormFactor()
+        val tier = currentSizeTier()
         val oneHand = when (posture) {
             LayoutPosture.ONE_HAND_LEFT -> -1
             LayoutPosture.ONE_HAND_RIGHT -> 1
@@ -608,10 +658,11 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             keyRows = fetchKeyRows(),
             layoutId = currentLayout,
             shift = shiftState,
-            numberRow = ff != FormFactor.PHONE,
-            split = ff == FormFactor.TABLET && posture == LayoutPosture.SPLIT,
+            symbols = symbolLayer,
+            numberRow = tier != GaussKeyboardView.SizeTier.PHONE,
+            split = tier == GaussKeyboardView.SizeTier.TABLET && posture == LayoutPosture.SPLIT,
             oneHand = oneHand,
-            phone = ff == FormFactor.PHONE,
+            tier = tier,
         )
     }
 
@@ -649,15 +700,9 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             }
         }
 
-        if (deleteCount > 0) {
-            ic.deleteSurroundingText(deleteCount, 0)
-        }
-        if (backspace) {
-            ic.deleteSurroundingText(1, 0)
-        }
-        if (commit.isNotEmpty()) {
-            ic.commitText(commit, 1)
-        }
+        if (deleteCount > 0) ic.deleteSurroundingText(deleteCount, 0)
+        if (backspace) ic.deleteSurroundingText(1, 0)
+        if (commit.isNotEmpty()) ic.commitText(commit, 1)
         if (preedit.isNotEmpty()) {
             ic.setComposingText(preedit, 1)
         } else if (commit.isNotEmpty() || backspace || deleteCount > 0) {
@@ -671,13 +716,14 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             text = label
             isAllCaps = false
             setTextColor(fg)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setBackgroundColor(bg)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            background = roundedPill(bg, 6f)
             setPadding(dp(6), dp(2), dp(6), dp(2))
             minimumWidth = 0
             minimumHeight = 0
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(32)).apply {
-                setMargins(dp(3), 0, 0, 0)
+            stateListAnimator = null
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(34)).apply {
+                setMargins(dp(4), 0, 0, 0)
             }
             setOnClickListener { onClick() }
         }
@@ -688,15 +734,19 @@ class GaussInputMethodService : InputMethodService(), GaussKeyboardView.Listener
             isAllCaps = false
             setTextColor(fg)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setBackgroundColor(bg)
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            background = roundedPill(bg, 6f)
+            setPadding(dp(6), dp(2), dp(6), dp(2))
             minimumWidth = 0
             minimumHeight = 0
+            stateListAnimator = null
             setOnClickListener { onClick() }
         }
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun dp(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 }
 
 /** Native bridge matching crates/gauss-mobile-ffi JNI symbols (Java_com_gausskeyboard_GaussNative_*). */
