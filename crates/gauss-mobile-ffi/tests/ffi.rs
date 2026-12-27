@@ -410,3 +410,63 @@ fn swipe_pick_candidate_and_openmoa_drag_over_ffi() {
         gauss_mobile_free(eng);
     }
 }
+
+#[test]
+fn english_swipe_handles_noisy_diagonal_paths() {
+    unsafe {
+        let eng = gauss_mobile_new();
+        let en = CString::new("en").unwrap();
+        assert!(gauss_mobile_set_locale(eng, en.as_ptr()));
+
+        for (noisy, expected) in [
+            ("tthhee", "the "),
+            ("hheeelllo", "hello "),
+            ("keuyboaard", "keyboard "),
+            ("wwoorrldd", "world "),
+        ] {
+            let c_path = CString::new(noisy).unwrap();
+            let ev = take_json(gauss_mobile_swipe(eng, c_path.as_ptr()));
+            assert_eq!(
+                ev["commit"].as_str(),
+                Some(expected),
+                "swipe({noisy}) -> {ev}"
+            );
+        }
+        gauss_mobile_free(eng);
+    }
+}
+
+#[test]
+fn korean_dubeolsik_swipe_decodes_real_korean_words() {
+    unsafe {
+        let eng = gauss_mobile_new();
+        let ko = CString::new("ko").unwrap();
+        let dub = CString::new("dubeolsik").unwrap();
+        assert!(gauss_mobile_set_locale(eng, ko.as_ptr()));
+        assert!(gauss_mobile_set_layout(eng, dub.as_ptr()));
+
+        for (trace, expected) in [
+            ("dkssudd", "안녕 "),
+            ("tkfkdd", "사랑 "),
+            ("rkatkk", "감사 "),
+            ("tkrhkk", "사과 "),
+        ] {
+            let c_path = CString::new(trace).unwrap();
+            let ev = take_json(gauss_mobile_swipe(eng, c_path.as_ptr()));
+            assert_eq!(
+                ev["commit"].as_str(),
+                Some(expected),
+                "korean swipe({trace}) -> {ev}"
+            );
+        }
+        // OOV/approximate Korean swipe trace still decodes to a valid Hangul word
+        let c_oov = CString::new("gksrmmf").unwrap();
+        let oov_ev = take_json(gauss_mobile_swipe(eng, c_oov.as_ptr()));
+        let oov_commit = oov_ev["commit"].as_str().unwrap().trim();
+        assert!(
+            !oov_commit.is_empty() && oov_commit.chars().all(|c| ('가'..='힣').contains(&c)),
+            "expected Hangul word for gksrmmf, got {oov_ev}"
+        );
+        gauss_mobile_free(eng);
+    }
+}

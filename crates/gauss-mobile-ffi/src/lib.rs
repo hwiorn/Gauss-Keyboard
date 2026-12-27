@@ -4,7 +4,7 @@ pub mod catalog;
 pub mod jni;
 use gauss_keyboard::{
     keyboard::{Action, Keyboard},
-    layouts::{OpenMoaDir, OpenMoaGesture},
+    layouts::{Layout, LayoutComposer, OpenMoaDir, OpenMoaGesture},
     runtime::{Edit, Session},
     settings::Settings,
 };
@@ -147,14 +147,59 @@ impl GaussMobileEngine {
             return self.event_json(Edit::default(), 0);
         }
         self.latin_prefix.clear();
+
+        // Deduplicate consecutive identical characters and lowercase ASCII
+        let mut deduped = String::with_capacity(path.len());
+        let mut prev: Option<char> = None;
+        for ch in path.chars() {
+            let norm = if ch.is_ascii_alphabetic() {
+                ch.to_ascii_lowercase()
+            } else {
+                ch
+            };
+            if prev != Some(norm) {
+                deduped.push(norm);
+                prev = Some(norm);
+            }
+        }
+        if deduped.is_empty() {
+            return self.event_json(Edit::default(), 0);
+        }
+
         let mut committed = String::new();
         let mut preedit = String::new();
         let _ = self.session.dispatch(
-            Action::Glide(path.to_owned()),
+            Action::Glide(deduped.clone()),
             None,
             &mut committed,
             &mut preedit,
         );
+
+        let needs_space = !matches!(self.locale.as_str(), "ja" | "pinyin" | "chewing" | "th");
+        if committed.is_empty() {
+            // Fallback 1: direct suggestion match on deduped path (covers wrong-IME / Korean / short words)
+            let sugg = self.session.suggest(&deduped);
+            if let Some(top) = sugg.first() {
+                committed = if needs_space {
+                    format!("{top} ")
+                } else {
+                    top.clone()
+                };
+            } else if self.session.is_korean() {
+                // Fallback 2: compose deduped Dubeolsik/Korean swipe keys cleanly for OOV Korean words
+                let layout = Layout::from_id(&self.layout).unwrap_or(Layout::Dubeolsik);
+                let mut comp = LayoutComposer::new(layout);
+                for ch in deduped.chars() {
+                    comp.push(ch);
+                }
+                let text = comp.text();
+                if !text.is_empty() {
+                    let ko_sugg = self.session.suggest(&text);
+                    let best = ko_sugg.first().cloned().unwrap_or(text);
+                    committed = format!("{best} ");
+                }
+            }
+        }
         self.event_json(
             Edit {
                 commit: committed,

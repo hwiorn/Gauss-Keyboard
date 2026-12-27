@@ -488,11 +488,11 @@ class GaussKeyboardView(context: Context) : View(context) {
                         }
 
                         role == "char" && !stroke.committedEarly -> {
-                            val curKey = hitKey(x, y)
+                            // Strict rect hit-testing during drag so Split-mode center gaps never add bogus keys.
+                            val curKey = placedKeys.firstOrNull { it.rect.contains(x, y) }
                             if (curKey != null && curKey.spec.role == "char" && curKey.spec.token != stroke.swipeKeys.lastOrNull()) {
                                 val dist = hypot(dxTotal, dyTotal)
-                                val isUpFlick = dyTotal < -dp(24f) && abs(dyTotal) > abs(dxTotal) * 1.3f && stroke.swipeKeys.size == 1
-                                if (!isUpFlick && dist >= dp(28f)) {
+                                if (dist >= dp(20f)) {
                                     if (stroke.mode != GestureMode.SWIPE) {
                                         stroke.mode = GestureMode.SWIPE
                                         swipeTrail.reset()
@@ -565,6 +565,20 @@ class GaussKeyboardView(context: Context) : View(context) {
                 }
             }
             GestureMode.SWIPE -> {
+                val isShortUpFlick =
+                    dy < -dp(24f) &&
+                        abs(dy) > abs(dx) * 1.6f &&
+                        stroke.swipeKeys.size <= 2 &&
+                        hypot(dx, dy) < dp(68f)
+                if (isShortUpFlick && spec.role == "char") {
+                    if (activeLayoutId == "cheonjiin-flick" || activeLayoutId == "naratgul-flick") {
+                        listener?.onKeyToken("${spec.token}^")
+                        return
+                    } else if (spec.sub.isNotEmpty()) {
+                        listener?.onFlickText(spec.sub)
+                        return
+                    }
+                }
                 if (stroke.swipeKeys.size >= 2) {
                     listener?.onSwipe(stroke.swipeKeys.joinToString(""))
                     return
