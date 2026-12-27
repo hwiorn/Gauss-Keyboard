@@ -1,0 +1,215 @@
+{
+  "schema_version": 2,
+  "topic": "Gauss Keyboard Mobile (Android / iOS / iPadOS)",
+  "source": "docs/interviews/2026-12-27-gauss-mobile.md",
+  "requirements": [
+    {
+      "id": "REQ-MOB-1",
+      "phase": 1,
+      "title": "네이티브 캔버스 키보드 UI 및 시스템 테마",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-1",
+      "observation": {
+        "given": "Android 또는 iOS/iPadOS 화면 키보드",
+        "when": "라이트/다크 시스템 테마에서 키보드를 열고 키를 누름",
+        "then": "5-7dp 둥근 키캡·1dp 하단 그림자·지그재그 QWERTY·1.5배 Shift/Backspace·우상단 플릭 보조라벨·폰 확대 팝업·3슬롯 추천 바·햅틱을 단일 커스텀 Canvas로 렌더링"
+      }
+    },
+    {
+      "id": "REQ-MOB-2",
+      "phase": 1,
+      "title": "원시 멀티터치 FFI·4슬롯 롤오버·동적 히트타겟 확장",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-2",
+      "observation": {
+        "given": "순수 Rust touch_down/touch_move/touch_up FFI",
+        "when": "빠른 양손 엄지 롤오버 및 경계 오프센터 터치를 입력",
+        "then": "4슬롯 롤오버 누락 0건, 키별 EMA + 베이지안 동적 히트타겟 확장 적용, 45% 내부 코어 잠금 및 민감 입력란 왜곡 0%"
+      }
+    },
+    {
+      "id": "REQ-MOB-3",
+      "phase": 1,
+      "title": "연속 스와이프/글라이드 궤적 및 1탭 되돌리기",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-3",
+      "observation": {
+        "given": "일반 텍스트 입력란",
+        "when": "손가락을 떼지 않고 단어를 스와이프한 뒤 필요 시 Backspace를 누름",
+        "then": "Canvas 궤적 트레일을 표시하고 단어를 자동 띄어쓰기와 함께 커밋하며 Backspace 1탭으로 후보 복원/되돌리기 수행"
+      }
+    },
+    {
+      "id": "REQ-MOB-4",
+      "phase": 1,
+      "title": "OpenMoa 8방향 드래그 및 천지인·나랏글 실전 플릭",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-4",
+      "observation": {
+        "given": "OpenMoa 또는 천지인-플릭/나랏글-플릭 자판",
+        "when": "모음 방향 드래그 또는 자음 상하 플릭 제스처를 수행",
+        "then": "±12도 오차 내 8방향 연쇄 모음 조합 및 1스트로크 쌍자음/획추가 입력을 정확히 조합"
+      }
+    },
+    {
+      "id": "REQ-MOB-5",
+      "phase": 1,
+      "title": "스페이스바 트랙패드 커서 이동 및 두 번째 손가락 연속 선택",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-5",
+      "observation": {
+        "given": "텍스트가 입력된 편집기",
+        "when": "스페이스바를 좌우로 드래그하고 두 번째 손가락을 터치한 채 드래그",
+        "then": "1차 스트로크를 끊지 않고 커서 이동 및 Shift+화살표 연속 선택 수행"
+      }
+    },
+    {
+      "id": "REQ-MOB-6",
+      "phase": 1,
+      "title": "백스페이스 드래그 단어 삭제 미리보기 및 취소",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-6",
+      "observation": {
+        "given": "여러 단어가 입력된 일반 입력란",
+        "when": "Backspace에서 왼쪽으로 드래그하여 삭제 범위를 조절하거나 원위치로 복귀",
+        "then": "드래그 중 단어 수 미리보기를 표시하고 원위치 복귀 시 취소, 손을 뗄 때만 단어 삭제 커밋"
+      }
+    },
+    {
+      "id": "REQ-MOB-7",
+      "phase": 1,
+      "title": "수식키 단발·유지·잠금 및 키 상향 플릭",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-7",
+      "observation": {
+        "given": "Shift/Ctrl/Alt 수식키 및 보조 라벨이 있는 문자 키",
+        "when": "수식키를 1탭·더블탭·드래그하거나 문자 키를 위로 플릭",
+        "then": "단발/잠금/드래그 수식키 수명이 정확히 관리되고 키 상향 플릭으로 숫자·기호를 즉시 입력"
+      }
+    },
+    {
+      "id": "REQ-MOB-8",
+      "phase": 1,
+      "title": "3슬롯 추천·변환 바 및 개인 빈도 학습",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-8",
+      "observation": {
+        "given": "일반 입력란 및 보안/비밀번호 입력란",
+        "when": "단어를 입력하고 추천 후보를 선택하거나 민감 입력란으로 이동",
+        "then": "일반 입력란에서 중앙 3슬롯 후보 선택 및 로컬 학습을 수행하고, 민감/잠금 입력란에서는 추천과 학습을 완전 차단"
+      }
+    },
+    {
+      "id": "REQ-MOB-9",
+      "phase": 1,
+      "title": "3단계 반응형 폼팩터·분할/한손 모드·43개 언어·28개 자판",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-9",
+      "observation": {
+        "given": "Phone(<600dp), Landscape(600-839dp), Tablet/Waydroid(>=840dp)",
+        "when": "화면 회전, 분할/한손 전환, 언어(43)·자판(28) 드로어 선택",
+        "then": "태블릿 코딩 기능키 행·분할 간격·한손 정렬이 즉시 적응되고 HOME/XDG 미설정 샌드박스에서도 모든 언어·자판 정상 동작"
+      }
+    },
+    {
+      "id": "REQ-MOB-10",
+      "phase": 2,
+      "title": "모바일 설정 호스트 앱",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-10",
+      "observation": {
+        "given": "Gauss Keyboard 모바일 호스트 앱",
+        "when": "언어·자판·제스처·햅틱·테마·음성 문체 설정을 변경",
+        "then": "변경 사항이 키보드 익스텐션/IME에 즉시 반영되고 권한·개인정보 정책을 준수"
+      }
+    },
+    {
+      "id": "REQ-MOB-11",
+      "phase": 2,
+      "title": "클립보드·이모지·스니펫 내장 패널",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-11",
+      "observation": {
+        "given": "액세서리 바의 클립보드·이모지·스니펫 아이콘",
+        "when": "일반 입력란과 민감 입력란에서 각각 패널을 열거나 항목을 삽입",
+        "then": "일반 입력란에서 즉시 삽입되며, 민감/비밀번호 입력란에서는 클립보드 기록·수집·삽입이 차단됨"
+      }
+    },
+    {
+      "id": "REQ-MOB-12",
+      "phase": 2,
+      "title": "앱·카테고리별 자동 프로필 및 수동 예외",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-12",
+      "observation": {
+        "given": "EditorInfo / UITextInputTraits의 앱·필드 카테고리(code, url, email, chat, notes)",
+        "when": "포커스가 다른 앱이나 필드로 전환됨",
+        "then": "코딩/URL/이메일에서는 자동교정·히트확장을 끄고 원문 유지, 채팅/문서에서는 설정된 프로필을 적용하며 수동 선택이 우선"
+      }
+    },
+    {
+      "id": "REQ-MOB-13",
+      "phase": 2,
+      "title": "오프라인 영속 저장 및 무비밀 크로스디바이스 백업·복원",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-13",
+      "observation": {
+        "given": "모바일 설정·커스텀 자판·개인 사전",
+        "when": "백업을 내보내거나 손상된/정상 백업을 복원",
+        "then": "API 키·토큰은 기본 제외되어 기기 간 전송되지 않고, 손상된 백업은 기존 상태를 보존하며 원자적으로 거부"
+      }
+    },
+    {
+      "id": "REQ-MOB-14",
+      "phase": 3,
+      "title": "Android 온디바이스 AudioRecord·VAD 및 Gauss 음성 문체",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-14",
+      "observation": {
+        "given": "Android IME에서 마이크 권한이 승인된 일반 입력란",
+        "when": "음성 입력을 시작·중지하고 문체 필(원문/해요/합쇼/보고/반말) 또는 원문복원을 탭",
+        "then": "온디바이스 AudioRecord+VAD 스트리밍과 1탭 문체·제자리 원문복원이 동작하며 보안 입력란에서는 녹음이 완전 차단"
+      }
+    },
+    {
+      "id": "REQ-MOB-15",
+      "phase": 3,
+      "title": "iOS/iPadOS 컨테이너 앱 백그라운드 오디오 및 Live Activity 핸드오프",
+      "origin": "user_confirmed",
+      "level": "L2",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-15",
+      "observation": {
+        "given": "iOS/iPadOS 키보드 익스텐션과 컨테이너 앱",
+        "when": "Full Access 켜짐/꺼짐 상태에서 음성 입력을 호출",
+        "then": "활성 백그라운드 오디오 세션 중에는 앱 전환 없이 App Group/Darwin IPC+Live Activity로 녹음하고, Full Access 꺼짐 시 우아하게 숨김/폴백"
+      }
+    },
+    {
+      "id": "REQ-MOB-16",
+      "phase": 3,
+      "title": "모바일 성능·메모리(<=25MB mmap)·스토어 심사 준수",
+      "origin": "user_confirmed",
+      "level": "L1",
+      "source_ref": "docs/interviews/2026-12-27-gauss-mobile.md#req-mob-16",
+      "observation": {
+        "given": "Android Release APK/AAB 및 iOS XCFramework/Extension 빌드",
+        "when": "메모리·지연시간·ELF 정렬·동적 링크·스토어 체크리스트를 감사",
+        "then": "iOS 익스텐션 RSS <= 25MB(App Group mmap), P95 탭 <= 30ms / 글라이드 <= 60ms, Android 16KB ELF 정렬, C++ 런타임 0, App Store 4.4.1 및 Google Play API 35 준수"
+      }
+    }
+  ]
+}

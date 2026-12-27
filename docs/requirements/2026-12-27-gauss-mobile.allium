@@ -1,0 +1,52 @@
+# Gauss Keyboard Mobile (Android / iOS / iPadOS) | GAUSS-MOB-1
+# 충돌 우선순위: 민감·비밀번호·잠금 입력란은 개인화·동적 히트확장·추천·클립보드·음성·클라우드보다 항상 우선한다.
+# 모든 모바일 네이티브 바이너리(libgauss_mobile_ffi.so, GaussMobileFFI.xcframework)는 순수 Rust MIT이며 C++ 런타임 의존이 0이다.
+# Android .so는 16 KB ELF LOAD 정렬을 강제하고, iOS 키보드 익스텐션은 App Group mmap으로 상주 메모리 <= 25 MB를 유지한다.
+
+# REQ-MOB-1 네이티브 캔버스 키보드 UI 및 시스템 테마
+rule req-mob-1: Android/iOS 커스텀 Canvas 뷰 / 라이트·다크 시스템 테마에서 키보드 표시 → 5-7dp 둥근 키캡·1dp 하단 그림자·지그재그 QWERTY·1.5배 Shift/Backspace·우상단 플릭 라벨·폰 확대 팝업·3슬롯 추천 바·햅틱 제공
+
+# REQ-MOB-2 원시 멀티터치 FFI·4슬롯 롤오버·동적 히트타겟 확장
+rule req-mob-2: touch_down/touch_move/touch_up FFI / 빠른 양손 롤오버 및 경계 오프센터 터치 → 4슬롯 롤오버 누락 0건, 키별 EMA + 동적 히트확장, 45% 내부 코어 잠금, 민감 입력란 왜곡 0%
+
+# REQ-MOB-3 연속 스와이프/글라이드 궤적 및 1탭 되돌리기
+rule req-mob-3: 일반 텍스트 입력란 / 연속 스와이프 후 필요 시 Backspace 1탭 → Canvas 궤적 트레일 렌더링, 자동 띄어쓰기 커밋, 1탭 되돌리기 및 후보 복원
+
+# REQ-MOB-4 OpenMoa 8방향 드래그 및 천지인·나랏글 실전 플릭
+rule req-mob-4: OpenMoa 및 천지인/나랏글 플릭 자판 / 8방향 모음 드래그 및 상하 플릭 → ±12도 오차 내 연쇄 모음 조합 및 1스트로크 쌍자음·획추가 입력
+
+# REQ-MOB-5 스페이스바 트랙패드 커서 이동 및 두 번째 손가락 연속 선택
+rule req-mob-5: 텍스트 편집기 / 스페이스바 드래그 중 두 번째 손가락 터치 → 1차 스트로크 유지한 채 커서 이동 및 Shift+화살표 연속 선택
+
+# REQ-MOB-6 백스페이스 드래그 단어 삭제 미리보기 및 취소
+rule req-mob-6: 여러 단어가 있는 일반 입력란 / Backspace 좌측 드래그 및 원위치 복귀 → 삭제 범위 미리보기, 복귀 시 취소, 릴리즈 시에만 단어 삭제 커밋
+
+# REQ-MOB-7 수식키 단발·유지·잠금 및 키 상향 플릭
+rule req-mob-7: 수식키 및 보조 라벨 문자 키 / 1탭·더블탭·드래그·상향 플릭 → 단발/잠금/드래그 수식키 수명 준수 및 숫자·기호 즉시 입력
+
+# REQ-MOB-8 3슬롯 추천·변환 바 및 개인 빈도 학습
+rule req-mob-8: 일반 입력란과 민감 입력란 / 단어 입력 및 후보 선택 → 일반 입력란 중앙 3슬롯 추천·로컬 학습, 민감/잠금 입력란에서 추천·학습 완전 차단
+
+# REQ-MOB-9 3단계 반응형 폼팩터·분할/한손 모드·43개 언어·28개 자판
+rule req-mob-9: Phone(<600dp)·Landscape(600-839dp)·Tablet(>=840dp) / 회전·분할·한손·언어/자판 전환 → 태블릿 코딩 행·분할·한손 적응 및 HOME/XDG 미설정 샌드박스에서 43개 언어·28개 자판 정상 동작
+
+# REQ-MOB-10 모바일 설정 호스트 앱
+rule req-mob-10: 모바일 호스트 앱 / 언어·자판·제스처·햅틱·테마·음성 문체 변경 → IME/익스텐션에 즉시 반영
+
+# REQ-MOB-11 클립보드·이모지·스니펫 내장 패널
+rule req-mob-11: 액세서리 바 패널 / 일반 및 민감 입력란에서 열기·삽입 → 일반 입력란 삽입 허용, 민감/비밀번호 입력란에서 클립보드 기록·삽입 차단
+
+# REQ-MOB-12 앱·카테고리별 자동 프로필 및 수동 예외
+rule req-mob-12: EditorInfo/UITextInputTraits 카테고리 / 포커스 전환 → code/url/email은 자동교정·히트확장 비활성화, chat/notes는 프로필 적용, 수동 선택 우선
+
+# REQ-MOB-13 오프라인 영속 저장 및 무비밀 크로스디바이스 백업·복원
+rule req-mob-13: 설정·자판·개인 사전 / 백업 내보내기 및 복원 → 비밀키·토큰 기본 제외, 손상 백업은 기존 상태 유지 후 원자적 거부
+
+# REQ-MOB-14 Android 온디바이스 AudioRecord·VAD 및 Gauss 음성 문체
+rule req-mob-14: Android IME 일반 입력란 / 마이크 권한 승인 후 음성 입력 → 온디바이스 AudioRecord+VAD, 1탭 문체·제자리 원문복원, 민감 입력란 녹음 차단
+
+# REQ-MOB-15 iOS/iPadOS 컨테이너 앱 백그라운드 오디오 및 Live Activity 핸드오프
+rule req-mob-15: iOS/iPadOS 익스텐션과 컨테이너 앱 / Full Access 유무에 따른 음성 호출 → 활성 세션 중 앱 점프 없이 App Group/Darwin IPC+Live Activity 녹음, Full Access 꺼짐 시 우아한 숨김/폴백
+
+# REQ-MOB-16 모바일 성능·메모리(<=25MB mmap)·스토어 심사 준수
+rule req-mob-16: Android/iOS 배포 산출물 / 메모리·지연·링크·정렬 감사 → iOS RSS <= 25MB(App Group mmap), P95 탭 <= 30ms / 글라이드 <= 60ms, Android 16KB ELF 정렬, C++ 런타임 0, App Store 4.4.1 및 Google Play API 35 준수
