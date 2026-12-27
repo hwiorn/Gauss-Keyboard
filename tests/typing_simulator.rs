@@ -574,3 +574,540 @@ fn rapid_two_thumb_multi_touch_rollover_simulation() {
     );
     assert_eq!(emitted, expected);
 }
+
+#[test]
+fn typo_patterns_correction_and_cross_language_recovery() {
+    use gauss_keyboard::runtime::Correction;
+
+    let mut session = Session::new(Settings {
+        languages: vec!["en".into(), "ko".into()],
+        ..Settings::default()
+    });
+    session.focus(50, "notes", "text", false);
+    session.set_language("en").unwrap();
+
+    // 1. English typo categories: substitution, transposition, omission, double-press
+    let en_cases: [(&str, &str, &str); 14] = [
+        ("substitution", "keyvoard", "keyboard"),
+        ("substitution", "wrold", "world"),
+        ("substitution", "helo", "hello"),
+        ("substitution", "systen", "system"),
+        ("transposition", "teh", "the"),
+        ("transposition", "hte", "the"),
+        ("transposition", "keybaord", "keyboard"),
+        ("transposition", "taht", "that"),
+        ("omission", "kyboard", "keyboard"),
+        ("omission", "wrld", "world"),
+        ("omission", "systm", "system"),
+        ("double-press", "keyyboard", "keyboard"),
+        ("double-press", "helllo", "hello"),
+        ("double-press", "thhe", "the"),
+    ];
+    let mut en_top1 = 0usize;
+    let mut en_topk = 0usize;
+    for (_kind, typo, expected) in en_cases {
+        let cands = session.suggest(typo);
+        if cands.first().map(String::as_str) == Some(expected) {
+            en_top1 += 1;
+        }
+        if cands.iter().any(|c| c == expected) {
+            en_topk += 1;
+        }
+    }
+    let en_top1_pct = 100.0 * en_top1 as f64 / en_cases.len() as f64;
+    let en_topk_pct = 100.0 * en_topk as f64 / en_cases.len() as f64;
+
+    // 2. Cross-layout wrong-IME recovery + Korean typo recovery
+    // English mode with Korean jamo typed by mistake ("ㅗ디ㅣㅐ" -> "hello")
+    let cross_en = session.suggest("ㅗ디ㅣㅐ");
+    let cross_en_ok = cross_en.iter().any(|c| c == "hello");
+
+    // Korean mode with Latin keys typed by mistake ("dkssud" -> "안녕", "tkfkd" -> "사랑")
+    session.set_language("ko").unwrap();
+    let cross_ko1 = session.suggest("dkssud");
+    let cross_ko2 = session.suggest("tkfkd");
+    let ko_typo = session.suggest("안녕하세여");
+    let cross_ko_ok =
+        cross_ko1.iter().any(|c| c == "안녕") && cross_ko2.iter().any(|c| c == "사랑");
+    let ko_typo_ok = ko_typo.iter().any(|c| c == "안녕하세요");
+
+    eprintln!(
+        "[SIM 7] Typo patterns (n={}): EN top1={en_top1_pct:.1}%, topK={en_topk_pct:.1}%; cross-IME(ko->en={cross_en_ok}, en->ko={cross_ko_ok}); KO typo(안녕하세여->안녕하세요={ko_typo_ok})",
+        en_cases.len()
+    );
+    assert!(
+        en_topk_pct >= 70.0,
+        "expected >=70% top-K typo recovery, got {en_topk_pct:.1}%"
+    );
+    assert!(cross_en_ok, "expected ㅗ디ㅣㅐ -> hello in {cross_en:?}");
+    assert!(
+        cross_ko_ok,
+        "expected dkssud->안녕 ({cross_ko1:?}) and tkfkd->사랑 ({cross_ko2:?})"
+    );
+    assert!(
+        ko_typo_ok,
+        "expected 안녕하세여 -> 안녕하세요 in {ko_typo:?}"
+    );
+
+    // 3. Zero unsolicited auto-correction in coding & sensitive modes
+    session.set_language("en").unwrap();
+    session.focus(51, "terminal", "code", false);
+    let stamp = session.stamp();
+    assert!(session.suggest("keyvoard").is_empty());
+    assert_eq!(session.correction(stamp), Correction::Discard);
+
+    session.focus(52, "notes", "password", true);
+    let stamp_priv = session.stamp();
+    assert!(session.suggest("keyvoard").is_empty());
+    assert_eq!(session.correction(stamp_priv), Correction::Discard);
+}
+
+fn simulate_swipe_trace(
+    kb: &mut Keyboard,
+    keys: &[Key],
+    word: &str,
+    wobble_sigma: f32,
+    rng: &mut Rng,
+    t: &mut u64,
+) -> Option<String> {
+    let chars: Vec<char> = word.chars().collect();
+    if chars.len() < 2 {
+        return None;
+    }
+    let mut p = Pointer::default();
+    let first = find_key(keys, &chars[0].to_string());
+    let (mut prev_x, mut prev_y) = key_center(first);
+    p.down(kb, WIDTH, HEIGHT, prev_x, prev_y, *t);
+    *t += 12;
+
+    for (idx, ch) in chars[1..].iter().enumerate() {
+        let is_last = idx + 2 == chars.len();
+        let k = find_key(keys, &ch.to_string());
+        let (tx, ty) = key_center(k);
+        // Wobbly path: start/end lift-off land on intended start/end keys; intermediate waypoints
+        // wobble with sigma = 0.20w (frequently clipping adjacent keys / overshooting corners).
+        let (tx_j, ty_j) = if wobble_sigma > 0.0 && !is_last {
+            (
+                (tx + rng.next_gaussian() * wobble_sigma * k.width).clamp(2.0, WIDTH - 2.0),
+                (ty + rng.next_gaussian() * (wobble_sigma * 0.5) * k.height)
+                    .clamp(2.0, HEIGHT - 2.0),
+            )
+        } else {
+            (tx, ty)
+        };
+        // Realistic 60Hz sampling: 1 hop clean, occasional midpoint wobble hop on wobbly paths
+        let steps = if wobble_sigma > 0.0 && !is_last && idx % 3 == 0 {
+            2usize
+        } else {
+            1usize
+        };
+        for s in 1..=steps {
+            let frac = s as f32 / steps as f32;
+            let x = prev_x + (tx_j - prev_x) * frac;
+            let y = prev_y + (ty_j - prev_y) * frac;
+            let _ = p.move_to(kb, x, y, *t);
+            *t += 16;
+        }
+        prev_x = tx_j;
+        prev_y = ty_j;
+    }
+
+    let actions = p.up(kb, prev_x, prev_y, *t);
+    *t += 40;
+    actions.into_iter().find_map(|a| match a {
+        Action::Glide(trace) => Some(trace),
+        _ => None,
+    })
+}
+
+#[test]
+fn swipe_trajectories_clean_wobbly_and_multiword() {
+    let mut rng = Rng::new(0x5A17_0008);
+    let mut t = 20_000u64;
+
+    let mut session = Session::new(Settings {
+        languages: vec!["en".into(), "ko".into()],
+        ..Settings::default()
+    });
+    session.focus(60, "notes", "text", false);
+    session.set_language("en").unwrap();
+
+    let mut kb = Keyboard::default();
+    kb.set_locale("en");
+    kb.set_touch_context("sim-swipe", "en", false);
+    let keys = kb.keys(WIDTH, HEIGHT);
+
+    let en_words = [
+        "keyboard", "hello", "world", "system", "people", "because", "should", "between",
+        "through", "another", "before", "public", "number", "market", "family",
+    ];
+
+    let mut eval_swipe = |wobble: f32| -> (f64, f64, f64) {
+        let mut top1 = 0usize;
+        let mut top3 = 0usize;
+        let start = Instant::now();
+        for word in en_words {
+            if let Some(trace) =
+                simulate_swipe_trace(&mut kb, &keys, word, wobble, &mut rng, &mut t)
+            {
+                let mut text = String::new();
+                let mut pending = String::new();
+                let _ = session.dispatch(Action::Glide(trace), None, &mut text, &mut pending);
+                if text.trim() == word {
+                    top1 += 1;
+                    top3 += 1;
+                } else {
+                    let _ = session.dispatch(
+                        Action::Key("Backspace".into()),
+                        None,
+                        &mut text,
+                        &mut pending,
+                    );
+                    if session.candidates().iter().take(3).any(|c| c == word) {
+                        top3 += 1;
+                    }
+                }
+            }
+        }
+        let us_per_word = start.elapsed().as_secs_f64() * 1e6 / en_words.len() as f64;
+        (
+            100.0 * top1 as f64 / en_words.len() as f64,
+            100.0 * top3 as f64 / en_words.len() as f64,
+            us_per_word,
+        )
+    };
+
+    let (clean_t1, clean_t3, clean_us) = eval_swipe(0.0);
+    let (wobbly_t1, wobbly_t3, wobbly_us) = eval_swipe(0.20);
+
+    // Consecutive multi-word English swipes insert inter-word spaces cleanly ("hello world ")
+    let mut multi_text = String::new();
+    let mut multi_pending = String::new();
+    for word in ["hello", "world"] {
+        let trace =
+            simulate_swipe_trace(&mut kb, &keys, word, 0.0, &mut rng, &mut t).expect("glide trace");
+        let _ = session.dispatch(
+            Action::Glide(trace),
+            None,
+            &mut multi_text,
+            &mut multi_pending,
+        );
+    }
+    assert_eq!(multi_text, "hello world ");
+
+    // Korean swipe trajectories
+    session.set_language("ko").unwrap();
+    kb.set_locale("ko");
+    let ko_keys = kb.keys(WIDTH, HEIGHT);
+    let ko_pairs = [
+        ("gksrmf", "한글"),
+        ("dkssud", "안녕"),
+        ("tkfkd", "사랑"),
+        ("rkatk", "감사"),
+        ("tkrhk", "사과"),
+    ];
+    let mut ko_hits = 0usize;
+    for (seq, expected) in ko_pairs {
+        if let Some(trace) = simulate_swipe_trace(&mut kb, &ko_keys, seq, 0.0, &mut rng, &mut t) {
+            let mut text = String::new();
+            let mut pending = String::new();
+            let _ = session.dispatch(Action::Glide(trace), None, &mut text, &mut pending);
+            if text.trim() == expected || session.candidates().iter().take(3).any(|c| c == expected)
+            {
+                ko_hits += 1;
+            }
+        }
+    }
+    let ko_pct = 100.0 * ko_hits as f64 / ko_pairs.len() as f64;
+
+    eprintln!(
+        "[SIM 8] Swipe trajectories (EN n={}): clean top1={clean_t1:.1}% top3={clean_t3:.1}% ({clean_us:.1} us/word) | wobbly(0.20w) top1={wobbly_t1:.1}% top3={wobbly_t3:.1}% ({wobbly_us:.1} us/word) | KO={ko_pct:.1}% | multi-word=\"{multi_text}\"",
+        en_words.len()
+    );
+    assert!(clean_t1 >= 80.0, "clean swipe top1={clean_t1:.1}%");
+    assert!(wobbly_t3 >= 60.0, "wobbly swipe top3={wobbly_t3:.1}%");
+    assert!(ko_pct >= 60.0, "Korean swipe accuracy={ko_pct:.1}%");
+}
+
+#[test]
+fn expanded_offcenter_phone_split_and_korean_layouts() {
+    use gauss_keyboard::layouts::{Layout, LayoutComposer};
+
+    let mut rng = Rng::new(0x5A17_0009);
+    let mut t = 30_000u64;
+    let (pw, ph) = (360.0_f32, 300.0_f32);
+
+    let mut session = Session::new(Settings {
+        languages: vec!["en".into(), "ko".into()],
+        ..Settings::default()
+    });
+    session.focus(70, "notes", "text", false);
+    session.set_language("en").unwrap();
+
+    let cal_words = [
+        "the", "that", "this", "with", "from", "have", "will", "work", "time", "good", "make",
+        "like", "just", "know", "take",
+    ];
+    let eval_words = [
+        "keyboard", "system", "people", "should", "change", "between", "through", "another",
+        "before", "number", "public", "market",
+    ];
+
+    let mut kb = Keyboard::default();
+    kb.set_locale("en");
+    let phone_keys = kb.keys(pw, ph);
+    let mut p = Pointer::default();
+
+    let mut run_phone_drift = |ctx: &str, bias_x: f32, bias_y: f32| -> (f64, f64) {
+        kb.set_touch_context(ctx, "en", false);
+        for _ in 0..4 {
+            for word in cal_words {
+                for ch in word.chars() {
+                    let k = find_key(&phone_keys, &ch.to_string());
+                    let (cx, cy) = key_center(k);
+                    let x = (cx + bias_x * k.width + rng.next_gaussian() * 0.02 * k.width)
+                        .clamp(1.0, pw - 1.0);
+                    let y = (cy + bias_y * k.height + rng.next_gaussian() * 0.02 * k.height)
+                        .clamp(1.0, ph - 1.0);
+                    p.down(&kb, pw, ph, x, y, t);
+                    t += 30;
+                    let _ = p.up(&mut kb, x, y, t);
+                    t += 40;
+                }
+            }
+        }
+        let mut total = 0usize;
+        let mut raw_hits = 0usize;
+        let mut gauss_hits = 0usize;
+        for _ in 0..4 {
+            for word in eval_words {
+                let mut prefix = String::new();
+                for ch in word.chars() {
+                    let target = ch.to_string();
+                    let k = find_key(&phone_keys, &target);
+                    let (cx, cy) = key_center(k);
+                    let x =
+                        (cx + (bias_x + rng.next_gaussian() * 0.24) * k.width).clamp(1.0, pw - 1.0);
+                    let y = (cy + (bias_y + rng.next_gaussian() * 0.16) * k.height)
+                        .clamp(1.0, ph - 1.0);
+                    total += 1;
+                    if raw_hit_label(&phone_keys, x, y) == Some(target.as_str()) {
+                        raw_hits += 1;
+                    }
+                    let prior = |cands: &[char]| {
+                        session.next_char_priors(&prefix, cands).unwrap_or_default()
+                    };
+                    if let Some(idx) = kb.resolve_tap(&phone_keys, pw, ph, x, y, Some(&prior)) {
+                        if phone_keys[idx].label == target {
+                            gauss_hits += 1;
+                        }
+                    }
+                    prefix.push(ch);
+                }
+            }
+        }
+        (
+            100.0 * raw_hits as f64 / total as f64,
+            100.0 * gauss_hits as f64 / total as f64,
+        )
+    };
+
+    let (l_raw, l_gauss) = run_phone_drift("phone-left", -0.18, 0.14);
+    let (r_raw, r_gauss) = run_phone_drift("phone-right", 0.18, -0.14);
+    assert!(
+        l_gauss > l_raw && r_gauss > r_raw,
+        "phone drift should improve on both thumbs: L({l_raw:.1}%->{l_gauss:.1}%), R({r_raw:.1}%->{r_gauss:.1}%)"
+    );
+
+    // Context isolation: switching to a fresh uncalibrated context ("tablet-fresh") has 0 bleed
+    kb.set_touch_context("tablet-fresh", "en", false);
+    let tablet_keys = kb.keys(WIDTH, HEIGHT);
+    for (idx, k) in tablet_keys.iter().enumerate() {
+        if k.label.chars().count() != 1 {
+            continue;
+        }
+        let (cx, cy) = key_center(k);
+        assert_eq!(
+            kb.resolve_tap(&tablet_keys, WIDTH, HEIGHT, cx, cy, None),
+            Some(idx)
+        );
+    }
+
+    // Korean alternative layouts under off-center jitter (±0.15w):
+    // 1) Cheonjiin ("881254355" -> "한글") on 360x300 phone number pad
+    let mut cj_kb = Keyboard::default();
+    cj_kb.tap("123");
+    let cj_keys = cj_kb.keys(pw, ph);
+    let mut cj = LayoutComposer::new(Layout::Cheonjiin);
+    for digit in "881254355".chars() {
+        let lbl = digit.to_string();
+        let k = find_key(&cj_keys, &lbl);
+        let (cx, cy) = key_center(k);
+        let x = cx + (rng.next_f64() as f32 - 0.5) * 0.30 * k.width;
+        let y = cy + (rng.next_f64() as f32 - 0.5) * 0.30 * k.height;
+        let idx = cj_kb
+            .resolve_tap(&cj_keys, pw, ph, x, y, None)
+            .expect("jittered cheonjiin tap");
+        assert_eq!(cj_keys[idx].label, lbl);
+        cj.push(digit);
+    }
+    assert_eq!(cj.text(), "한글");
+
+    // 2) Sebeolsik 3-2012 under off-center jitter (±0.15w on real Keyboard geometry)
+    let mut s3_kb = Keyboard::default();
+    s3_kb.set_locale("en");
+    let s3_keys = s3_kb.keys(WIDTH, HEIGHT);
+    let mut s3 = LayoutComposer::new(Layout::Year2012);
+    for seq_ch in "kr kt kT jdE kfC kfD".chars() {
+        if seq_ch == ' ' {
+            s3.push(' ');
+            continue;
+        }
+        let lookup = seq_ch.to_ascii_lowercase().to_string();
+        let k = find_key(&s3_keys, &lookup);
+        let (cx, cy) = key_center(k);
+        let x = cx + (rng.next_f64() as f32 - 0.5) * 0.30 * k.width;
+        let y = cy + (rng.next_f64() as f32 - 0.5) * 0.30 * k.height;
+        let idx = s3_kb
+            .resolve_tap(&s3_keys, WIDTH, HEIGHT, x, y, None)
+            .expect("jittered 3-2012 tap");
+        assert_eq!(s3_keys[idx].label, lookup);
+        s3.push(seq_ch);
+    }
+    assert_eq!(s3.text(), "거 개 걔 잊 갘 갉");
+
+    eprintln!(
+        "[SIM 9] Phone 360x300 drift: L(-0.18w,+0.14h) {l_raw:.2}%->{l_gauss:.2}% (+{:.2}pp) | R(+0.18w,-0.14h) {r_raw:.2}%->{r_gauss:.2}% (+{:.2}pp) | 3-2012 jitter=100% (\"거 개 걔 잊 갘 갉\") | isolation=OK",
+        l_gauss - l_raw,
+        r_gauss - r_raw
+    );
+}
+
+#[test]
+fn all_43_locales_exact_and_offcenter_simulation() {
+    use gauss_keyboard::locale::catalogue;
+
+    let locales = catalogue();
+    assert_eq!(locales.len(), 43, "expected all 43 Gauss locales");
+
+    let mut rng = Rng::new(0x5A17_0043);
+    let mut t = 50_000u64;
+
+    let mut exact_total = 0usize;
+    let mut exact_hits = 0usize;
+    let mut drift_total = 0usize;
+    let mut drift_raw = 0usize;
+    let mut drift_gauss = 0usize;
+    let mut decode_elapsed_ns = 0u128;
+
+    for (loc_idx, loc) in locales.iter().enumerate() {
+        let mut session = Session::new(Settings {
+            languages: vec![loc.id.to_owned()],
+            ..Settings::default()
+        });
+        session.focus((100 + loc_idx) as u64, "notes", "text", false);
+        session.set_language(loc.id).unwrap();
+
+        let mut kb = Keyboard::default();
+        assert!(kb.set_locale(loc.id), "set_locale failed for {}", loc.id);
+        let ctx_name = format!("sim43-{}", loc.id);
+        kb.set_touch_context(&ctx_name, loc.id, false);
+        let keys = kb.keys(WIDTH, HEIGHT);
+
+        // Select up to 10 single-char trainable native keys for this locale
+        let sample_keys: Vec<usize> = keys
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| {
+                let mut chs = k.label.chars();
+                matches!((chs.next(), chs.next()), (Some(c), None) if c.is_alphabetic())
+            })
+            .take(10)
+            .map(|(i, _)| i)
+            .collect();
+        assert!(
+            !sample_keys.is_empty(),
+            "no trainable alphabetic keys for locale {}",
+            loc.id
+        );
+
+        let mut p = Pointer::default();
+
+        // 1) Exact-center taps: 100% accurate native UTF-8 output
+        for &idx in &sample_keys {
+            let k = &keys[idx];
+            let (cx, cy) = key_center(k);
+            let acts = tap_via_pointer(&mut p, &mut kb, cx, cy, &mut t);
+            exact_total += 1;
+            if let Some(Action::Text(out)) = acts.into_iter().find(|a| matches!(a, Action::Text(_)))
+            {
+                assert!(!out.is_empty() && std::str::from_utf8(out.as_bytes()).is_ok());
+                if out == k.label {
+                    exact_hits += 1;
+                }
+            }
+        }
+
+        // 2) Calibrate systematic thumb drift (+0.16w, +0.10h) for this locale
+        for _ in 0..4 {
+            for &idx in &sample_keys {
+                let k = &keys[idx];
+                let (cx, cy) = key_center(k);
+                let x = (cx + 0.16 * k.width + rng.next_gaussian() * 0.02 * k.width)
+                    .clamp(1.0, WIDTH - 1.0);
+                let y = (cy + 0.10 * k.height + rng.next_gaussian() * 0.02 * k.height)
+                    .clamp(1.0, HEIGHT - 1.0);
+                let _ = tap_via_pointer(&mut p, &mut kb, x, y, &mut t);
+            }
+        }
+
+        // 3) Evaluate off-center jittered taps with resolve_tap + per-locale priors
+        for _ in 0..3 {
+            let mut prefix = String::new();
+            for &idx in &sample_keys {
+                let k = &keys[idx];
+                let (cx, cy) = key_center(k);
+                let x =
+                    (cx + (0.16 + rng.next_gaussian() * 0.22) * k.width).clamp(1.0, WIDTH - 1.0);
+                let y =
+                    (cy + (0.10 + rng.next_gaussian() * 0.14) * k.height).clamp(1.0, HEIGHT - 1.0);
+
+                drift_total += 1;
+                if raw_hit_label(&keys, x, y) == Some(k.label.as_str()) {
+                    drift_raw += 1;
+                }
+                let prior =
+                    |cands: &[char]| session.next_char_priors(&prefix, cands).unwrap_or_default();
+                let t0 = Instant::now();
+                let resolved = kb.resolve_tap(&keys, WIDTH, HEIGHT, x, y, Some(&prior));
+                decode_elapsed_ns += t0.elapsed().as_nanos();
+                if let Some(r_idx) = resolved {
+                    if keys[r_idx].label == k.label {
+                        drift_gauss += 1;
+                    }
+                }
+                if let Some(ch) = k.label.chars().next() {
+                    prefix.push(ch);
+                }
+            }
+        }
+    }
+
+    let exact_pct = 100.0 * exact_hits as f64 / exact_total as f64;
+    let raw_pct = 100.0 * drift_raw as f64 / drift_total as f64;
+    let gauss_pct = 100.0 * drift_gauss as f64 / drift_total as f64;
+    let avg_us = (decode_elapsed_ns as f64 / 1000.0) / drift_total as f64;
+
+    eprintln!(
+        "[SIM 10] All 43/43 locales verified: exact={exact_pct:.2}% ({exact_hits}/{exact_total}) | off-center(n={drift_total}) raw={raw_pct:.2}% vs gauss={gauss_pct:.2}% (gain=+{:.2}pp, avg={avg_us:.2} us/tap)",
+        gauss_pct - raw_pct
+    );
+    assert_eq!(
+        exact_hits, exact_total,
+        "exact-center must be 100% across all 43 locales"
+    );
+    assert!(
+        gauss_pct > raw_pct,
+        "43-locale aggregate off-center accuracy should improve: raw={raw_pct:.2}% vs gauss={gauss_pct:.2}%"
+    );
+}
