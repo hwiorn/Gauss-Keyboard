@@ -8,7 +8,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.github.hwiorn.gausskeyboard"
+        applicationId = "com.gausskeyboard"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -19,8 +19,15 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDirs("src/main/jniLibs")
+        }
+    }
+
     packaging {
         jniLibs {
+            // Mandatory for Google Play 16 KB uncompressed .so alignment
             useLegacyPackaging = false
         }
     }
@@ -33,4 +40,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
 }
