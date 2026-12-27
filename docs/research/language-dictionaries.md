@@ -7,7 +7,10 @@
 - [CLDR 48.0.0](https://github.com/unicode-org/cldr-json/releases/tag/48.0.0): [매핑·해시](../../data/lexicons/cldr/SOURCES.json) 기준 43개 ID의 문자 주제어·날짜·단위·지역명 등이다. UTF-8 NFC 소문자와 양의 정수 가중치를 탭으로 구분한다. 자연 발화 빈도나 완전한 어휘 목록은 아니다.
 - [Tatoeba](https://tatoeba.org/en/downloads): 2026-12-26 내보내기, 27일 수집. [처리 기록](../../data/lexicons/common/NOTICE.md)과 [입력 해시·저작자](../../data/lexicons/common/sources.json)를 보존한다. en, en@dv, fr, fr-ch, fi, be, ru는 CC0 1.0, 나머지는 CC BY 2.0 France다. 원본 순서로 최대 3만 적격 문장에서 단어가 나타난 문장 수를 세고 빈도 3 이상 상위 최대 2,048개를 남긴다. 43개 TSV 합계 **79,779행**은 중복 제거된 전체 고유어 수가 아니다. 가입자 입력 이력에서 추출하지 않았다.
 - 한국어는 대략 어절 단위이며 일본어·중국어·태국어 분절은 ICU 74에 의존한다. 중국어 간번체 변환은 지역별 실제 말뭉치와 다르다. 번역 예문·인명 편향과 희귀어 누락이 남고 gd·bs는 500개 미만이다.
-- [일본어](../../data/lexicons/ja/README.md): MeCab-IPADIC 2.7.0-20070801+main 유래 읽기·표기·비용 TSV. 63,738개 읽기에 최대 8후보, 10만 행. 낮은 비용이 우선이며 발생 빈도와 다르다. 원본 NAIST/ICOT 고지 바이트를 유지한다.
+- [일본어](../../data/lexicons/ja/README.md): MeCab-IPADIC 2.7.0-20070801+main 및 [Google Mozc OSS](https://github.com/google/mozc) (`83e3c2bc7dd937cdfaeefc12dffce68a1e4a58bb`, BSD-3-Clause + IPAdic + Okinawa Dictionary, 순수 평문 `src/data/dictionary_oss/dictionary00..09.txt`만 사용·C++ 코드 미포함) 유래 읽기·표기·비용 TSV. 최대 8후보, 10만 행(가타카나·현대 복합어 포함). 낮은 비용이 우선이며 원본 NAIST/ICOT 고지([LICENSE](../../data/lexicons/ja/LICENSE))와 Mozc 고지([MOZC_LICENSE](../../data/lexicons/ja/MOZC_LICENSE), [MOZC_README.txt](../../data/lexicons/ja/MOZC_README.txt))를 유지한다.
+- [AOSP LatinIME](https://android.googlesource.com/platform/packages/inputmethods/LatinIME) (`127336e9f29d69607eab55982324b210279ae8c5`, Apache-2.0, 순수 단어 목록 및 XML 레이아웃만 사용·C++/JNI 코드 미포함):
+  - 단어 목록([SOURCES.json](../../data/lexicons/aosp-latinime/SOURCES.json), [NOTICE](../../data/lexicons/aosp-latinime/NOTICE)): 26개 `*_wordlist.combined.gz`를 정규화·비속어/오류 필터링 후 25개 Gauss 로케일(로케일당 최대 15,000단어, 총 375,000행)로 변환하여 내장 사전에 병합한다.
+  - XML 레이아웃·장누름([layouts.json](../../data/layouts/aosp/layouts.json), [SOURCES.json](../../data/layouts/aosp/SOURCES.json)): `java/res/xml`의 `<merge>`/`<include>` 및 `tools/make-keyboard-text/res`의 `moreKeys`를 해석해 39개 로케일(309개 `moreKeys` 항목)의 순수 선언형 JSON으로 변환하고 Rust(`src/layouts/aosp.rs`)에서 `LayoutPack`/`PackComposer`로 로드한다.
 - [중국어](../../data/lexicons/zh/README.md): Unicode 17.0.0 Unihan 자료와 프로젝트 구문 시드를 이용한다. CLDR 및 Unihan의 Unicode-3.0과 프로젝트 코드 MIT를 구분한다. 일본어·병음·주음 변환은 일반 추천 어휘와 별도 경로다.
 
 ## 읽기·쓰기 경계

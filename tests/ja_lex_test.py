@@ -16,7 +16,7 @@ class JapaneseLexicon(unittest.TestCase):
         candidates = {}
         raw = (DATA / "readings.tsv").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "6ba958dc4d9d519fcf9d319933ecdaa5fa8f04a0ef6a0f8c27ce7467b01a7e78")
+                         "6ab6e08f9a828f186d0ea3dc30831b730055d99556947717a80a8e500d830d32")
         self.assertTrue(raw.endswith(b"\n"))
         self.assertNotIn(b"\r", raw)
         for line in raw.decode().splitlines():
@@ -39,10 +39,22 @@ class JapaneseLexicon(unittest.TestCase):
         ]:
             self.assertEqual(candidates[key][0], expected)
         self.assertIn("感じ", candidates["かんじ"])
+        for key, expected in [
+            ("ぱそこん", "パソコン"),
+            ("すまほ", "スマホ"),
+            ("あぷり", "アプリ"),
+            ("おんらいん", "オンライン"),
+            ("きーぼーど", "キーボード"),
+        ]:
+            self.assertIn(expected, candidates[key])
 
     def test_notice(self):
         self.assertEqual(hashlib.sha256((DATA / "LICENSE").read_bytes()).hexdigest(),
                          "fca02d9adb601d101eccdf3131119abfff2d9c825ef5c759d7a89ebbaa972099")
+        self.assertEqual(hashlib.sha256((DATA / "MOZC_LICENSE").read_bytes()).hexdigest(),
+                         "44cdd923b91ea9199293abecc2762c70c87dbf1e581c027a94c416368d1a648c")
+        self.assertEqual(hashlib.sha256((DATA / "MOZC_README.txt").read_bytes()).hexdigest(),
+                         "6b1de66bc6fa30e0b45dc45b8c8f6c57bd78aff923c261a3efffac8eb86f7bac")
 
     def test_bad_source(self):
         with tempfile.TemporaryDirectory() as tmp:

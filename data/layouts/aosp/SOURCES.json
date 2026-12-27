@@ -1,0 +1,9 @@
+{
+  "commit": "127336e9f29d69607eab55982324b210279ae8c5",
+  "layouts_sha256": "10c8b014028076e01593cd47adcef174abc310e71855f7f7f60c99e2d21c1b14",
+  "license": "Apache-2.0",
+  "locales": 39,
+  "more_keys_entries": 309,
+  "notice": "data/lexicons/aosp-latinime/NOTICE",
+  "upstream": "https://android.googlesource.com/platform/packages/inputmethods/LatinIME"
+}

@@ -109,19 +109,97 @@ def generate(archive):
     return notice, "".join(f"{r}\t{s}\t{c}\n" for r, c, s in sorted(result)).encode()
 
 
+def load_base_tsv(path: Path) -> dict[tuple[str, str], int]:
+    words: dict[tuple[str, str], int] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        reading, surface, cost = line.split("\t")
+        words[(reading, surface)] = int(cost)
+    return words
+
+
+def merge_mozc(words: dict[tuple[str, str], int], mozc_dir: Path) -> tuple[bytes, bytes, int]:
+    lic = (mozc_dir / "LICENSE").read_bytes()
+    dict_dir = mozc_dir / "src/data/dictionary_oss"
+    readme = (dict_dir / "README.txt").read_bytes()
+    added = 0
+    for txt in sorted(dict_dir.glob("dictionary*.txt")):
+        with txt.open("r", encoding="utf-8", errors="strict") as handle:
+            for line in handle:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) < 5:
+                    continue
+                reading, _lid, _rid, cost_raw, surface = parts[:5]
+                if not re.fullmatch("[ぁ-ゖー]{1,24}", reading):
+                    continue
+                if not re.fullmatch("[一-龯々ぁ-ゖァ-ヺー]{1,32}", surface):
+                    continue
+                if not re.search("[一-龯ァ-ヺ]", surface):
+                    continue
+                if reading == surface:
+                    continue
+                try:
+                    raw_cost = int(cost_raw)
+                except ValueError:
+                    continue
+                if raw_cost < 0 or raw_cost > 12000:
+                    continue
+                cost = min(65535, 1500 + raw_cost)
+                key = (reading, surface)
+                if key not in words or cost < words[key]:
+                    words[key] = cost
+                    added += 1
+    return lic, readme, added
+
+
+def finalize_table(words: dict[tuple[str, str], int]) -> bytes:
+    counts: dict[str, int] = {}
+    result: list[tuple[str, int, str]] = []
+    for cost, reading, surface in sorted((v, *k) for k, v in words.items()):
+        if counts.get(reading, 0) >= 8:
+            continue
+        counts[reading] = counts.get(reading, 0) + 1
+        result.append((reading, cost, surface))
+        if len(result) == 100000:
+            break
+    return "".join(f"{r}\t{s}\t{c}\n" for r, c, s in sorted(result)).encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
+    parser.add_argument("archive", type=Path, nargs="?")
+    parser.add_argument("--base-tsv", type=Path, help="Existing IPADIC readings.tsv to enrich")
+    parser.add_argument("--mozc-dir", type=Path, help="Google Mozc OSS checkout directory")
     parser.add_argument("--out-dir", type=Path,
                         default=Path(__file__).resolve().parents[1] / "data/lexicons/ja")
     args = parser.parse_args()
-    data = args.archive.read_bytes()
-    if hashlib.sha256(data).hexdigest() != SHA256:
-        parser.error("IPADIC SHA-256 mismatch")
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        notice, table = generate(archive)
+    notice = None
+    if args.archive is not None:
+        data = args.archive.read_bytes()
+        if hashlib.sha256(data).hexdigest() != SHA256:
+            parser.error("IPADIC SHA-256 mismatch")
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            notice, table = generate(archive)
+        words = {}
+        for line in table.decode("utf-8").splitlines():
+            r, s, c = line.split("\t")
+            words[(r, s)] = int(c)
+    elif args.base_tsv is not None:
+        words = load_base_tsv(args.base_tsv)
+    else:
+        parser.error("Provide an IPADIC archive or --base-tsv")
+
+    mozc_lic = mozc_readme = None
+    if args.mozc_dir is not None:
+        mozc_lic, mozc_readme, added = merge_mozc(words, args.mozc_dir)
+        print(f"Merged {added} Mozc OSS candidate updates")
+
+    table = finalize_table(words)
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    (args.out_dir / "LICENSE").write_bytes(notice)
+    if notice is not None:
+        (args.out_dir / "LICENSE").write_bytes(notice)
+    if mozc_lic is not None and mozc_readme is not None:
+        (args.out_dir / "MOZC_LICENSE").write_bytes(mozc_lic)
+        (args.out_dir / "MOZC_README.txt").write_bytes(mozc_readme)
     (args.out_dir / "readings.tsv").write_bytes(table)
 
 

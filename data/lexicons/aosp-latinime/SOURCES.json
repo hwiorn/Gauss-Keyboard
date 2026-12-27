@@ -1,0 +1,189 @@
+{
+  "commit": "127336e9f29d69607eab55982324b210279ae8c5",
+  "license": "Apache-2.0",
+  "locales": {
+    "cs": {
+      "sha256": "773d9d703986109a1ee04328c532231a34cd69728d890d06eca905c2596f0dde",
+      "sources": [
+        "cs_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "da": {
+      "sha256": "577c2b102f062483a20fe2f81540cfc161dae188e90444e3f73876aba6082085",
+      "sources": [
+        "da_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "de": {
+      "sha256": "2e3a66ac60c00fb1112ea63d4df582e60f01e6751f228cdb7a5b0f0f0e0726a5",
+      "sources": [
+        "de_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "el": {
+      "sha256": "f91d8b70f35b5584d471552b6f6fe70642d4cbbed14d1d49ae0dafcba63fe501",
+      "sources": [
+        "el_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "en": {
+      "sha256": "6a5653a6d538cea7ddb1ac87ec25625ffb288ef3d32439c176191bd49f101b47",
+      "sources": [
+        "en_GB_wordlist.combined.gz",
+        "en_US_wordlist.combined.gz",
+        "en_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "en@dv": {
+      "sha256": "6a5653a6d538cea7ddb1ac87ec25625ffb288ef3d32439c176191bd49f101b47",
+      "sources": [
+        "en_GB_wordlist.combined.gz",
+        "en_US_wordlist.combined.gz",
+        "en_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "es": {
+      "sha256": "0e758e26e498f3f7464a123fefbe2d34ad62712afc35d172ebd3100f92539df9",
+      "sources": [
+        "es_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "fi": {
+      "sha256": "343fabfc884d6b4e0e45b66791fe02c0658a8f7457f03f81e0fd0ad3b6e2240d",
+      "sources": [
+        "fi_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "fr": {
+      "sha256": "f31f5aab8ab63717def7a1861939471024adcd3cd165daaac7f38c930128e5e6",
+      "sources": [
+        "fr_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "fr-ch": {
+      "sha256": "f31f5aab8ab63717def7a1861939471024adcd3cd165daaac7f38c930128e5e6",
+      "sources": [
+        "fr_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "he": {
+      "sha256": "c059277d09c031652933145c81fd676d28da6b7ade98074b8f1da07a7cf27cc0",
+      "sources": [
+        "iw_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "hr": {
+      "sha256": "cc4ea113ddc0c799d47ec5933d05c8d784d1069036febc9ab55db803f92a1d63",
+      "sources": [
+        "hr_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "it": {
+      "sha256": "9f33962baf7e54d816d4b4f19b3828364b1c91225e6f8e9cfcaa0a4d2168907e",
+      "sources": [
+        "it_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "lt": {
+      "sha256": "13c5f4f9c6f47f085a6c57053a8522e324bb27428743b52dfcd4b6e812f1a118",
+      "sources": [
+        "lt_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "lv": {
+      "sha256": "56610374fa16c339c77d4910d89bd5bab4a1b420c4f320500f757666d922a446",
+      "sources": [
+        "lv_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "nb": {
+      "sha256": "7ffc0e42ceee985a49620238607c9f433e8d5765dacb24276eea91dae7e78da9",
+      "sources": [
+        "nb_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "nl": {
+      "sha256": "d2145b278c8a84d9d815175c697f839585bc40371ee84dcb5b48220d69475730",
+      "sources": [
+        "nl_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "pl": {
+      "sha256": "8346c38a5e8e691b958379f3ebf6746b987456da8872ac1bd2642f6da82a2ef7",
+      "sources": [
+        "pl_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "pt": {
+      "sha256": "229984ad1f5d11b2021a6d9ff7abc1cebf60d4955d8a65b9a4fb3cf1a3c254b2",
+      "sources": [
+        "pt_BR_wordlist.combined.gz",
+        "pt_PT_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "ro": {
+      "sha256": "1b60ea1021b8ac142ac32c6134358daf61b67d72d66b0b2a30e30d1cae91aafd",
+      "sources": [
+        "ro_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "ru": {
+      "sha256": "78c6d5670477b2355c7b7df475c379a55962c1a15d89512bd445ba156f615bc0",
+      "sources": [
+        "ru_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "sl": {
+      "sha256": "f5b442e713b614a5256edead8ca59971b4eab462a7d03d87609de37bd829e356",
+      "sources": [
+        "sl_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "sr": {
+      "sha256": "6a53c815dc74219cfcd1c34a8114ccf5c5ccf5a032f9f2a885338b7884ff6391",
+      "sources": [
+        "sr_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "sv": {
+      "sha256": "98d3ceebec9a934a562b4e65a0f80546e5e37507e4ae7d615361d5ccfc943fac",
+      "sources": [
+        "sv_wordlist.combined.gz"
+      ],
+      "words": 15000
+    },
+    "tr": {
+      "sha256": "b58ef1890f40c69a558faa0010f968a273f17653c1151709e9286be60454a884",
+      "sources": [
+        "tr_wordlist.combined.gz"
+      ],
+      "words": 15000
+    }
+  },
+  "max_words_per_locale": 15000,
+  "notice_sha256": "d04394c729fc9fda050d5733d8ee11663fb54fe54d94532de968cf85c1cc42fb",
+  "upstream": "https://android.googlesource.com/platform/packages/inputmethods/LatinIME"
+}

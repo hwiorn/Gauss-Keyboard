@@ -1,7 +1,9 @@
 //! Layout key sequences, kept for the current preedit only. The caller resets
 //! the preedit on commit. A vertical bar ends a phone multi-tap without a space.
 use crate::hangul::Composer;
+mod aosp;
 mod pack;
+pub use aosp::{aosp_layout, aosp_locales, aosp_more_keys, AospLayout};
 pub use pack::{ChordState, LayoutPack, PackComposer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

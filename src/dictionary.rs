@@ -286,6 +286,12 @@ macro_rules! lexicons {
  _=>return Err(bad("unavailable dictionary"))
  }};
 }
+macro_rules! aosp_lexicons {
+ ($id:expr,$($locale:literal),+) => {match $id {
+ $($locale=>Some(include_bytes!(concat!("../data/lexicons/aosp-latinime/", $locale, ".tsv")).as_slice()),)+
+ _=>None
+ }};
+}
 pub fn builtin(locale: &str) -> io::Result<Dictionary> {
     known_locale(locale)?;
     let (cldr, common) = lexicons!(
@@ -298,6 +304,15 @@ pub fn builtin(locale: &str) -> io::Result<Dictionary> {
     for (word, count) in parse(locale, common, false, true)? {
         let total = words.entry(word).or_default();
         *total = total.saturating_add(count);
+    }
+    if let Some(aosp) = aosp_lexicons!(
+        locale, "cs", "da", "de", "el", "en", "en@dv", "es", "fi", "fr-ch", "fr", "he", "hr", "it",
+        "lt", "lv", "nb", "nl", "pl", "pt", "ro", "ru", "sl", "sr", "sv", "tr"
+    ) {
+        for (word, count) in parse(locale, aosp, false, true)? {
+            let total = words.entry(word).or_default();
+            *total = total.saturating_add(count);
+        }
     }
     Ok(Dictionary::build(locale, words))
 }
