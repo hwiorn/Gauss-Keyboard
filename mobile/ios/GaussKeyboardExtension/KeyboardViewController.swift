@@ -552,7 +552,7 @@ final class KeyboardViewController: UIInputViewController, GaussKeyboardCanvasDe
 
     private func pickCandidate(_ index: Int) {
         guard let engine else { return }
-        applyEngineEvent(takeRustString(gauss_mobile_pick_candidate(engine, index)))
+        applyEngineEvent(takeRustString(gauss_mobile_pick_candidate(engine, UInt(index))))
     }
 
     private func applyEngineEvent(_ json: String?) {
