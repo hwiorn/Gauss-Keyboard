@@ -1,19 +1,19 @@
-# Gauss Keyboard — Apple App Store Checklist (iOS / iPadOS)
+# Apple App Store (iOS / iPadOS) Checklist for Gauss Keyboard
 
-## 1. App Store Review Guideline 4.4.1 (Keyboard Extensions)
-- **Next Keyboard (Globe) button**: `KeyboardViewController` gates `nextKeyboardButton.isHidden = !needsInputModeSwitchKey` and wires `handleInputModeList(from:with:)`.
-- **Full functionality without Open Access**: `Info.plist` sets `RequestsOpenAccess = false` and `IsASCIICapable = true`. All 43 locales, Hangul/OHI composition, dynamic hit-target expansion, and CJK conversion run 100% offline inside the extension.
-- **No network or private-field leakage**: `isSecureTextEntry == true` immediately calls `gauss_mobile_set_sensitive(engine, true)`, disabling LM hit-target expansion, suggestions, and per-key calibration.
+## App Store Review Guideline 4.4.1 (Custom Keyboards)
+- [x] **Globe / Next Keyboard button** wired to `advanceToNextInputMode()` and gated on `needsInputModeSwitchKey` (`GaussKeyboardCanvasView.swift` + `KeyboardViewController.swift`).
+- [x] **Works without Full Access** (`RequestsOpenAccess = false` in `GaussKeyboardExtension/Info.plist`): all 43 locales, 28 layouts, Hangul/CJK composition, swipe decoding, OpenMoa 8-way drag, Spacebar cursor trackpad, and dynamic hit-target expansion run offline inside the extension.
+- [x] **Secure text fields respected**: `textDocumentProxy.isSecureTextEntry == true` calls `gauss_mobile_set_sensitive(engine, true)`, disabling LM hit expansion, suggestions, personal learning, and voice handoff.
+- [x] **iPhone & iPadOS adaptive UI**: `GaussKeyboardCanvasView` adapts row heights (42pt iPhone / 56pt iPad), staggered QWERTY rows, left/right Shift, iPad coding strip (`Esc`, `Tab`, arrows), and Docked/Split thumb islands.
+- [x] **Zero C++ runtime**: `libgauss_mobile_ffi.a` is 100% pure Rust (MIT), zero `libc++` / `libstdc++` dependencies.
 
-## 2. Memory Budget (iOS Jetsam: 30–60 MB Extension Cap)
-- `gauss-mobile-ffi` compiles with `default-features = false` (zero GPUI, zero Wayland/X11, zero C++ runtime).
-- Dictionaries are lazy-loaded per active locale only (`LanguageEngine::for_locale`), keeping active extension RSS well below the iOS keyboard extension Jetsam limit.
-- Verify peak memory in Xcode Instruments (Allocations & VM Tracker) on physical iPhone/iPad before submission.
+## Jetsam Memory Budget & App Group IPC
+- [x] **App Group container (`group.com.gausskeyboard.shared`)**: `KeyboardViewController` wires the shared container path into `gauss_mobile_set_data_dir` so large dictionaries and personal data stay outside the extension heap (target `<= 25 MB` RSS to stay well under iOS's 30–60 MB Jetsam ceiling).
+- [x] **Container-app voice handoff (`GaussApp/GaussApp.swift`)**: `AVAudioEngine` capture runs inside the container app (with `NSMicrophoneUsageDescription` and `UIBackgroundModes = audio`), delivering transcripts to the extension via App Group + Darwin Notification IPC (`com.gausskeyboard.voice.transcript`), strictly hidden when `!hasFullAccess || isSecureTextEntry`.
 
-## 3. Voice Dictation Handoff (Container App)
-- iOS keyboard extensions cannot access the microphone directly without container-app handoff.
-- When voice dictation is requested, hand off to the containing Gauss Keyboard app via App Group + URL scheme (only after explicit user consent and never in `isSecureTextEntry` fields).
-
-## 4. Build & Submission
-- Run `mobile/ios/scripts/build-xcframework.sh` on macOS with Xcode to generate `GaussMobileFFI.xcframework` (`aarch64-apple-ios` + `aarch64-apple-ios-sim`).
-- Include `LICENSE` (MIT) and `LEXICON_NOTICES` (CLDR, Tatoeba, IPAdic, Mozc BSD-3-Clause, AOSP LatinIME Apache-2.0) in the container app's About/Licenses screen.
+## Required on Apple Hardware (macOS + Xcode)
+> **Note**: Linux cannot compile UIKit/SwiftUI frameworks or sign iOS IPA bundles. The following steps **must** be executed on macOS with Xcode installed before App Store submission:
+- [ ] Run `mobile/ios/scripts/build-xcframework.sh` to build `GaussMobileFFI.xcframework` (`aarch64-apple-ios` + `aarch64-apple-ios-sim`).
+- [ ] Open/create the Xcode workspace linking `GaussApp` + `GaussKeyboardExtension` + `GaussMobileFFI.xcframework` with App Group entitlement `group.com.gausskeyboard.shared`.
+- [ ] Verify Swift compilation (`xcodebuild`), iPhone/iPad Simulator rendering (Light/Dark + Split/Docked), and real-device Instruments RSS (`<= 25 MB`).
+- [ ] Configure App Privacy nutrition labels ("Data Not Collected"), archive, sign, and submit via TestFlight / App Store Connect.
