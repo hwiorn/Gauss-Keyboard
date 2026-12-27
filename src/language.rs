@@ -31,6 +31,7 @@ struct Candidate {
 #[derive(Clone, Debug)]
 pub struct LanguageEngine {
     locale: String,
+    dictionary: Option<crate::dictionary::Dictionary>,
     index: std::sync::OnceLock<ranking::Index>,
     words: BTreeMap<String, Candidate>,
     follows: Transitions,
@@ -49,6 +50,7 @@ impl Default for LanguageEngine {
         }
         let mut engine = Self {
             locale: String::new(),
+            dictionary: None,
             index: Default::default(),
             words: BTreeMap::new(),
             follows: training.bigrams,
@@ -100,6 +102,7 @@ impl LanguageEngine {
     pub fn empty() -> Self {
         Self {
             locale: String::new(),
+            dictionary: None,
             index: Default::default(),
             words: BTreeMap::new(),
             follows: Transitions::new(),

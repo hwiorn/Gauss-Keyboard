@@ -43,6 +43,7 @@ type Rank = (u32, Reverse<usize>);
 pub struct Dictionary {
     locale: String,
     entries: Arc<[(String, u32)]>,
+    prefix_sum: Arc<[u64]>,
     tree: Arc<[Rank]>,
 }
 pub(crate) fn normalize(locale: &str, text: &str) -> String {
@@ -68,11 +69,56 @@ impl Dictionary {
         for i in (1..n).rev() {
             tree[i] = tree[i * 2].max(tree[i * 2 + 1]);
         }
+        let mut prefix_sum = Vec::with_capacity(words.len() + 1);
+        prefix_sum.push(0u64);
+        let mut acc = 0u64;
+        for &freq in words.values() {
+            acc = acc.saturating_add(u64::from(freq));
+            prefix_sum.push(acc);
+        }
         Self {
             locale: locale.to_owned(),
             entries: words.into_iter().collect(),
+            prefix_sum: prefix_sum.into(),
             tree: tree.into(),
         }
+    }
+    /// O(log N) prefix frequency sum via binary search + O(1) prefix_sum range lookup.
+    pub fn prefix_mass(&self, prefix: &str) -> u64 {
+        if prefix.is_empty() || prefix.len() > 256 {
+            return 0;
+        }
+        let prefix = normalize(&self.locale, prefix);
+        let a = self.entries.partition_point(|(w, _)| w < &prefix);
+        let b = self
+            .entries
+            .partition_point(|(w, _)| w < &prefix || w.starts_with(&prefix));
+        self.prefix_sum[b].saturating_sub(self.prefix_sum[a])
+    }
+    /// Compute smoothed next-character probabilities P(c | prefix) over a small set
+    /// of spatial neighbor candidates (typically 3–7 chars). Smooth Laplace backoff
+    /// ensures OOV words are never fought.
+    pub fn next_char_probs(&self, prefix: &str, candidates: &[char]) -> Vec<(char, f32)> {
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let mut masses = Vec::with_capacity(candidates.len());
+        let mut total_mass = 0u64;
+        let mut probe = String::with_capacity(prefix.len() + 4);
+        for &ch in candidates {
+            probe.clear();
+            probe.push_str(prefix);
+            probe.push(ch);
+            let m = self.prefix_mass(&probe);
+            total_mass = total_mass.saturating_add(m);
+            masses.push((ch, m));
+        }
+        let alpha = 1.0 + 0.01 * (total_mass as f64 / candidates.len() as f64);
+        let denom = total_mass as f64 + alpha * candidates.len() as f64;
+        masses
+            .into_iter()
+            .map(|(ch, m)| (ch, ((m as f64 + alpha) / denom) as f32))
+            .collect()
     }
     pub fn frequency(&self, word: &str) -> Option<u32> {
         let key = normalize(&self.locale, word);

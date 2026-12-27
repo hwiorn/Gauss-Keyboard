@@ -252,6 +252,32 @@ impl Session {
     pub fn allows_clipboard(&self) -> bool {
         !self.restricted() && self.settings.clipboard_enabled
     }
+    pub fn allows_lm_hit_expansion(&self) -> bool {
+        !self.restricted()
+            && !self.profile.coding
+            && self.profile.autocorrect
+            && !matches!(
+                self.category.as_str(),
+                "url" | "uri" | "email" | "terminal" | "shell" | "code"
+            )
+    }
+    /// Return smoothed next-character priors P(c | prefix) for dynamic invisible
+    /// hit-target expansion, or None when LM warping is suppressed by policy.
+    pub fn next_char_priors(&self, prefix: &str, candidates: &[char]) -> Option<Vec<(char, f32)>> {
+        if !self.allows_lm_hit_expansion() || candidates.is_empty() {
+            return None;
+        }
+        if self.is_korean() {
+            let preedit = self.composer.text().chars().last();
+            let raw: Vec<(char, f32)> = candidates
+                .iter()
+                .map(|&c| (c, crate::hangul::jamo_transition_prior(preedit, c)))
+                .collect();
+            let sum: f32 = raw.iter().map(|&(_, p)| p).sum::<f32>().max(1e-6);
+            return Some(raw.into_iter().map(|(c, p)| (c, p / sum)).collect());
+        }
+        Some(self.language.next_char_probs(prefix, candidates))
+    }
     pub fn visible(&self) -> bool {
         self.active() && self.visible
     }

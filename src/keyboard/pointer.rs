@@ -4,9 +4,21 @@ const HOLD_MS: u64 = 450;
 const SLOP: f32 = 8.;
 const FLICK: f32 = 18.;
 const LANGUAGE_SWIPE: f32 = 32.;
+const EDGE_MARGIN: f32 = 4.;
+const MAX_ROLLOVER_SLOTS: usize = 4;
+
+struct RolloverSlot {
+    id: u64,
+    key: Key,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+    committed: bool,
+}
 
 #[derive(Default)]
-pub struct Pointer(Option<Stroke>);
+pub struct Pointer(Option<Stroke>, Vec<RolloverSlot>);
 
 struct Stroke {
     keys: Vec<Key>,
@@ -114,7 +126,99 @@ impl Pointer {
         if let Some((right, original)) = self.0.take().and_then(|s| s.panel) {
             k.panels[right as usize] = original;
         }
+        self.1.clear();
         k.reset_input();
+    }
+
+    /// Multi-touch down with 4-slot alphabetic rollover, 4px outer viewport edge
+    /// rejection, and Spacebar 2nd-finger selection preservation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn touch_down(
+        &mut self,
+        id: u64,
+        k: &mut Keyboard,
+        width: f32,
+        height: f32,
+        x: f32,
+        y: f32,
+        now_ms: u64,
+        prior: Option<super::touch::PriorFn<'_>>,
+    ) -> Vec<Action> {
+        if !x.is_finite()
+            || !y.is_finite()
+            || x <= EDGE_MARGIN
+            || x >= width - EDGE_MARGIN
+            || y <= EDGE_MARGIN
+            || y >= height - EDGE_MARGIN
+        {
+            return vec![];
+        }
+        // Preserve Spacebar 2nd-finger selection without aborting the primary stroke.
+        if self.secondary_down(id) {
+            return vec![];
+        }
+        if self.1.iter().any(|s| s.id == id) {
+            return vec![];
+        }
+        let keys = k.keys(width, height);
+        let Some(idx) = k.resolve_tap(&keys, width, height, x, y, prior) else {
+            return vec![];
+        };
+        let key = keys[idx].clone();
+        // Non-alphabetic / gesture keys use the single-stroke gesture path when idle.
+        if !super::touch::trainable(&key) {
+            if self.0.is_none() && self.1.is_empty() {
+                self.down(k, width, height, x, y, now_ms);
+            }
+            return vec![];
+        }
+        // Fast 4-slot two-thumb rollover: if another alphabetic slot is still held,
+        // commit any uncommitted earlier slot(s) in press order before tracking this tap.
+        let mut out = Vec::new();
+        for slot in &mut self.1 {
+            if !slot.committed {
+                slot.committed = true;
+                k.learn(&slot.key, slot.width, slot.height, slot.x, slot.y);
+                out.extend(k.tap(&slot.key.label));
+            }
+        }
+        if self.1.len() >= MAX_ROLLOVER_SLOTS {
+            self.1.remove(0);
+        }
+        self.1.push(RolloverSlot {
+            id,
+            key,
+            width,
+            height,
+            x,
+            y,
+            committed: false,
+        });
+        out
+    }
+
+    /// Multi-touch up paired with `touch_down`. Commits the slot if not already
+    /// committed during rollover, or lifts a Spacebar secondary contact.
+    pub fn touch_up(
+        &mut self,
+        id: u64,
+        k: &mut Keyboard,
+        x: f32,
+        y: f32,
+        now_ms: u64,
+    ) -> Vec<Action> {
+        if self.secondary_up(id) {
+            return vec![];
+        }
+        if let Some(pos) = self.1.iter().position(|s| s.id == id) {
+            let slot = self.1.remove(pos);
+            if slot.committed {
+                return vec![];
+            }
+            k.learn(&slot.key, slot.width, slot.height, slot.x, slot.y);
+            return k.tap(&slot.key.label);
+        }
+        self.up(k, x, y, now_ms)
     }
 
     pub fn move_to(&mut self, k: &mut Keyboard, x: f32, y: f32, now_ms: u64) -> Vec<Action> {

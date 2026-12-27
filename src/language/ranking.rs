@@ -127,11 +127,49 @@ impl LanguageEngine {
     pub fn from_dictionary(locale: &str, dictionary: &crate::dictionary::Dictionary) -> Self {
         let mut e = Self::empty();
         e.locale = locale.to_owned();
+        e.dictionary = Some(dictionary.clone());
         for (word, n) in dictionary.iter() {
             e.add(word, n, None);
         }
         e.index();
         e
+    }
+    /// Fast O(k log N) next-character probability distribution over spatial neighbors,
+    /// blending the dictionary prefix mass with learned personal words.
+    pub fn next_char_probs(&self, prefix: &str, candidates: &[char]) -> Vec<(char, f32)> {
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        if let Some(dict) = &self.dictionary {
+            let mut masses = Vec::with_capacity(candidates.len());
+            let mut total = 0u64;
+            let mut probe = String::with_capacity(prefix.len() + 4);
+            for &ch in candidates {
+                probe.clear();
+                probe.push_str(prefix);
+                probe.push(ch);
+                let mut m = dict.prefix_mass(&probe);
+                if !self.personal.words.is_empty() {
+                    let norm = self.normalize(&probe);
+                    for (w, &c) in self.personal.words.range(norm.clone()..) {
+                        if !w.starts_with(&norm) {
+                            break;
+                        }
+                        m = m.saturating_add(u64::from(c) * 16);
+                    }
+                }
+                total = total.saturating_add(m);
+                masses.push((ch, m));
+            }
+            let alpha = 1.0 + 0.01 * (total as f64 / candidates.len() as f64);
+            let denom = total as f64 + alpha * candidates.len() as f64;
+            return masses
+                .into_iter()
+                .map(|(ch, m)| (ch, ((m as f64 + alpha) / denom) as f32))
+                .collect();
+        }
+        let uniform = 1.0 / candidates.len() as f32;
+        candidates.iter().map(|&c| (c, uniform)).collect()
     }
     pub(super) fn normalize(&self, text: &str) -> String {
         crate::dictionary::normalize(&self.locale, text)

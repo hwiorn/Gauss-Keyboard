@@ -62,6 +62,99 @@ impl Preedit {
             }
         }
     }
+
+    fn from_char(ch: char) -> Option<Self> {
+        let code = ch as u32;
+        if (0xAC00..=0xD7A3).contains(&code) {
+            let offset = code - 0xAC00;
+            let i = (offset / 588) as u8;
+            let v = ((offset / 28) % 21) as u8;
+            let f = (offset % 28) as u8;
+            Some(Self::Syllable(i, v, f))
+        } else if let Some(i) = JAMO.iter().position(|&j| j == ch) {
+            Some(Self::Initial(i as u8))
+        } else if (0x314F..=0x3163).contains(&code) {
+            Some(Self::Vowel((code - 0x314F) as u8))
+        } else {
+            None
+        }
+    }
+}
+
+fn dubeolsik_byte(key: char) -> Option<u8> {
+    if key.is_ascii_alphabetic() {
+        return Some(match key {
+            'R' | 'E' | 'Q' | 'T' | 'W' | 'O' | 'P' => key,
+            _ => key.to_ascii_lowercase(),
+        } as u8);
+    }
+    if let Some(i) = JAMO.iter().position(|&j| j == key) {
+        return Some(INITIALS[i]);
+    }
+    let code = key as u32;
+    if (0x314F..=0x3163).contains(&code) {
+        let v = (code - 0x314F) as usize;
+        let b = b"koiOjpuPh___yn___bm_l"[v];
+        if b != b'_' {
+            return Some(b);
+        }
+    }
+    None
+}
+
+/// Static O(1) Hangul jamo transition prior based on the current composing preedit.
+/// Accepts either Dubeolsik ASCII keys (e.g. 'r', 'k') or compatibility jamo ('ㄱ', 'ㅏ').
+pub fn jamo_transition_prior(preedit: Option<char>, key: char) -> f32 {
+    let Some(byte) = dubeolsik_byte(key) else {
+        return 0.25;
+    };
+    let is_v = vowel(byte);
+    let is_i = INITIALS.iter().position(|&b| b == byte).map(|i| i as u8);
+    let is_f = FINALS.iter().position(|&b| b == byte).map(|i| i as u8);
+    let state = preedit.and_then(Preedit::from_char);
+    match state {
+        None | Some(Preedit::Vowel(_)) => {
+            if is_v.is_some() {
+                0.18
+            } else {
+                0.82
+            }
+        }
+        Some(Preedit::Initial(_)) => {
+            if is_v.is_some() {
+                0.90
+            } else {
+                0.10
+            }
+        }
+        Some(Preedit::Syllable(_, v, 0)) => {
+            if let Some(v2) = is_v {
+                if combine(v, v2).is_some() {
+                    0.72
+                } else {
+                    0.15
+                }
+            } else if is_f.is_some() {
+                0.65
+            } else {
+                0.35
+            }
+        }
+        Some(Preedit::Syllable(_, _, t)) => {
+            if is_v.is_some() {
+                // Vowel yeoneum (연음) splits final consonant cleanly into next syllable
+                0.70
+            } else if let Some(i2) = is_i {
+                if CLUSTERS.iter().any(|&(a, b, _)| a == t && b == i2) {
+                    0.75
+                } else {
+                    0.50
+                }
+            } else {
+                0.50
+            }
+        }
+    }
 }
 
 /// Each undo record stores only a UTF-8 cut point and the old composing cell.
