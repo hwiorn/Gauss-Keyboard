@@ -1,5 +1,6 @@
 //! Pure-Rust panic-safe C-ABI & Android JNI mobile core for iOS (UIInputViewController) and
 //! Android (InputMethodService). Zero GPUI, zero Wayland, zero X11, zero C++.
+pub mod catalog;
 pub mod jni;
 use gauss_keyboard::{
     keyboard::Keyboard,
@@ -26,6 +27,7 @@ pub struct GaussMobileEngine {
     session: Session,
     keyboard: Keyboard,
     locale: String,
+    layout: String,
     category: String,
     sensitive: bool,
     focus_id: u64,
@@ -53,6 +55,7 @@ impl GaussMobileEngine {
             session,
             keyboard,
             locale: "en".into(),
+            layout: "dubeolsik".into(),
             category: "text".into(),
             sensitive: false,
             focus_id: 1,
@@ -66,6 +69,7 @@ impl GaussMobileEngine {
         self.session
             .focus(self.focus_id, "mobile", &self.category, self.sensitive);
         let _ = self.session.set_language(&self.locale);
+        let _ = self.session.set_layout(&self.layout);
         self.keyboard
             .set_touch_context("mobile", &self.locale, self.sensitive);
     }
@@ -83,7 +87,15 @@ impl GaussMobileEngine {
     }
 
     fn set_layout(&mut self, layout: &str) -> bool {
-        self.session.set_layout(layout).is_ok()
+        if self.session.set_layout(layout).is_err() {
+            return false;
+        }
+        self.layout = layout.to_owned();
+        true
+    }
+
+    fn key_rows(&self, shifted: bool) -> String {
+        catalog::key_rows_json(&self.locale, &self.layout, shifted)
     }
 
     fn set_sensitive(&mut self, sensitive: bool) {
@@ -355,4 +367,28 @@ pub unsafe extern "C" fn gauss_mobile_string_free(str_ptr: *mut c_char) {
             drop(CString::from_raw(str_ptr));
         }));
     }
+}
+
+#[no_mangle]
+pub extern "C" fn gauss_mobile_list_locales() -> *mut c_char {
+    catch_unwind(|| into_c_string(catalog::list_locales_json())).unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn gauss_mobile_list_layouts() -> *mut c_char {
+    catch_unwind(|| into_c_string(catalog::list_layouts_json())).unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `ptr` must be null or a valid pointer from `gauss_mobile_new`.
+#[no_mangle]
+pub unsafe extern "C" fn gauss_mobile_key_rows(
+    ptr: *mut GaussMobileEngine,
+    shifted: bool,
+) -> *mut c_char {
+    let Some(engine) = ptr.as_ref() else {
+        return ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| into_c_string(engine.key_rows(shifted))))
+        .unwrap_or(ptr::null_mut())
 }

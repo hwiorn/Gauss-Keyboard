@@ -5,7 +5,8 @@
 
 use crate::{
     gauss_mobile_backspace, gauss_mobile_commit, gauss_mobile_free, gauss_mobile_key,
-    gauss_mobile_new, gauss_mobile_reset, gauss_mobile_set_category, gauss_mobile_set_layout,
+    gauss_mobile_key_rows, gauss_mobile_list_layouts, gauss_mobile_list_locales, gauss_mobile_new,
+    gauss_mobile_reset, gauss_mobile_set_category, gauss_mobile_set_layout,
     gauss_mobile_set_locale, gauss_mobile_set_sensitive, gauss_mobile_string_free,
     gauss_mobile_tap, GaussMobileEngine,
 };
@@ -286,4 +287,46 @@ pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_reset(
     let _ = catch_unwind(AssertUnwindSafe(|| {
         gauss_mobile_reset(handle_to_ptr(handle));
     }));
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null).
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_listLocales(
+    env: *mut JNIEnv,
+    _class: JClass,
+) -> JString {
+    catch_unwind(AssertUnwindSafe(|| {
+        cstring_to_jstring(env, gauss_mobile_list_locales())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null).
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_listLayouts(
+    env: *mut JNIEnv,
+    _class: JClass,
+) -> JString {
+    catch_unwind(AssertUnwindSafe(|| {
+        cstring_to_jstring(env, gauss_mobile_list_layouts())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `env` must be a valid `JNIEnv*` (or null) and `handle` a valid engine handle.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_gausskeyboard_GaussNative_keyRows(
+    env: *mut JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    shifted: JBoolean,
+) -> JString {
+    catch_unwind(AssertUnwindSafe(|| {
+        let raw = gauss_mobile_key_rows(handle_to_ptr(handle), shifted != JNI_FALSE);
+        cstring_to_jstring(env, raw)
+    }))
+    .unwrap_or(ptr::null_mut())
 }

@@ -126,8 +126,22 @@ impl Store {
                     .filter(|p| p.is_absolute())
                     .map(|p| p.join(".local/share"))
             })
-            .ok_or_else(|| bad("dictionary data directory missing"))?;
-        Self::open(&base.join("gauss/dictionaries"), create)
+            .ok_or_else(|| {
+                if create {
+                    bad("dictionary data directory missing")
+                } else {
+                    io::Error::new(io::ErrorKind::NotFound, "dictionary data directory missing")
+                }
+            })?;
+        match Self::open(&base.join("gauss/dictionaries"), create) {
+            Err(e) if !create && e.kind() == io::ErrorKind::PermissionDenied => {
+                Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "dictionary data directory inaccessible",
+                ))
+            }
+            other => other,
+        }
     }
     #[cfg(test)]
     pub(super) fn path(&self, id: &str) -> io::Result<PathBuf> {

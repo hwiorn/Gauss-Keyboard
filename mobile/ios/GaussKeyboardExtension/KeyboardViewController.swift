@@ -194,6 +194,30 @@ final class KeyboardViewController: UIInputViewController {
         _ = currentLocale.withCString { gauss_mobile_set_locale(engine, $0) }
     }
 
+    func setLayout(_ layoutId: String) -> Bool {
+        guard let engine else { return false }
+        flushCommit()
+        return layoutId.withCString { gauss_mobile_set_layout(engine, $0) }
+    }
+
+    func availableLocalesJSON() -> String? {
+        guard let raw = gauss_mobile_list_locales() else { return nil }
+        defer { gauss_mobile_string_free(raw) }
+        return String(cString: raw)
+    }
+
+    func availableLayoutsJSON() -> String? {
+        guard let raw = gauss_mobile_list_layouts() else { return nil }
+        defer { gauss_mobile_string_free(raw) }
+        return String(cString: raw)
+    }
+
+    func currentKeyRowsJSON(shifted: Bool) -> String? {
+        guard let engine, let raw = gauss_mobile_key_rows(engine, shifted) else { return nil }
+        defer { gauss_mobile_string_free(raw) }
+        return String(cString: raw)
+    }
+
     func handleTap(at point: CGPoint) {
         guard let engine else { return }
         syncFieldPolicy()

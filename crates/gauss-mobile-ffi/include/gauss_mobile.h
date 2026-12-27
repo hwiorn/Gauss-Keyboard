@@ -48,6 +48,15 @@ char *gauss_mobile_commit(GaussMobileEngine *ptr);
 /** Reset transient composition state (e.g. on cursor jump or field blur). */
 void gauss_mobile_reset(GaussMobileEngine *ptr);
 
+/** Return JSON array of all 43 supported locales. Caller must free with gauss_mobile_string_free. */
+char *gauss_mobile_list_locales(void);
+
+/** Return JSON array of all 28 supported layouts. Caller must free with gauss_mobile_string_free. */
+char *gauss_mobile_list_layouts(void);
+
+/** Return JSON keycap rows for the active locale/layout. Caller must free with gauss_mobile_string_free. */
+char *gauss_mobile_key_rows(GaussMobileEngine *ptr, bool shifted);
+
 /** Free a string returned by gauss_mobile_* functions. Safe to call with NULL. */
 void gauss_mobile_string_free(char *str_ptr);
 

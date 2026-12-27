@@ -1,5 +1,6 @@
 package com.gausskeyboard
 
+import android.content.res.Configuration
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
@@ -10,42 +11,80 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Thin Kotlin InputMethodService bridging Android InputConnection to the pure-Rust
- * Gauss mobile core (libgauss_mobile_ffi.so). Zero C++ runtime required.
+ * Responsive Android InputMethodService backed by pure-Rust libgauss_mobile_ffi.so
+ * (43 locales, 28 layouts, dynamic keycap rows, 3-tier phone/landscape/tablet form factors).
+ * Zero C++ runtime required.
  */
 class GaussInputMethodService : InputMethodService() {
-    private data class ModeSpec(
-        val label: String,
-        val locale: String,
-        val layout: String,
+    private data class LocaleEntry(
+        val id: String,
+        val name: String,
+        val rtl: Boolean,
+        val mode: String,
     )
 
-    private val modes = listOf(
-        ModeSpec("한글 두벌식", "ko", "dubeolsik"),
-        ModeSpec("천지인", "ko", "cheonjiin"),
-        ModeSpec("OpenMoa", "ko", "openmoa"),
-        ModeSpec("English", "en", "dubeolsik"),
-        ModeSpec("日本語", "ja", "dubeolsik"),
+    private data class LayoutEntry(
+        val id: String,
+        val name: String,
+        val category: String,
     )
+
+    private data class KeyCap(
+        val token: String,
+        val label: String,
+    )
+
+    private enum class FormFactor {
+        PHONE,    // < 600dp
+        MEDIUM,   // 600..839dp (landscape phone / foldable)
+        TABLET,   // >= 840dp (tablet / Waydroid)
+    }
+
+    private enum class LayoutPosture {
+        DOCKED,
+        SPLIT,
+        ONE_HAND_LEFT,
+        ONE_HAND_RIGHT,
+    }
+
+    private enum class DrawerMode {
+        NONE,
+        LOCALES,
+        LAYOUTS,
+    }
 
     private var engineHandle: Long = 0L
-    private var modeIndex: Int = 0
+    private var locales: List<LocaleEntry> = emptyList()
+    private var layouts: List<LayoutEntry> = emptyList()
+
+    private var currentLocale: String = "ko"
+    private var previousLocale: String = "en"
+    private var currentLayout: String = "dubeolsik"
     private var shiftActive: Boolean = false
+    private var ctrlActive: Boolean = false
+    private var altActive: Boolean = false
     private var isSensitiveField: Boolean = false
+    private var posture: LayoutPosture = LayoutPosture.DOCKED
+    private var drawerMode: DrawerMode = DrawerMode.NONE
 
     private var rootLayout: LinearLayout? = null
-    private var keysContainer: LinearLayout? = null
+    private var topBar: LinearLayout? = null
     private var suggestionBar: LinearLayout? = null
+    private var drawerContainer: LinearLayout? = null
+    private var keysContainer: LinearLayout? = null
     private var modeStatusLabel: TextView? = null
 
     override fun onCreate() {
         super.onCreate()
         engineHandle = GaussNative.create()
-        applyCurrentMode()
+        loadCatalogs()
+        applyActiveLocaleAndLayout()
     }
 
     override fun onDestroy() {
@@ -56,6 +95,11 @@ class GaussInputMethodService : InputMethodService() {
         super.onDestroy()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        rebuildAll()
+    }
+
     override fun onCreateInputView(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -63,50 +107,42 @@ class GaussInputMethodService : InputMethodService() {
             setPadding(dp(4), dp(6), dp(4), dp(8))
         }
 
-        // Top mode-switcher bar
-        val modeBar = LinearLayout(this).apply {
+        val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        modes.forEachIndexed { idx, spec ->
-            val btn = makeKeyButton(spec.label, bg = "#262A33", textSp = 12f) {
-                if (engineHandle != 0L) {
-                    applyEvent(GaussNative.commit(engineHandle))
-                }
-                modeIndex = idx
-                shiftActive = false
-                applyCurrentMode()
-                rebuildKeyRows()
-            }
-            modeBar.addView(btn, weightedParams(1f, dp(34)))
-        }
-        root.addView(modeBar)
-
-        // Suggestion & status bar
-        val suggBar = LinearLayout(this).apply {
+        val sugg = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(dp(4), dp(3), dp(4), dp(3))
         }
         val status = TextView(this).apply {
             setTextColor(Color.parseColor("#AAB2C0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            text = modes[modeIndex].label
         }
-        suggBar.addView(status)
-        root.addView(suggBar)
+        sugg.addView(status)
 
+        val drawer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
         val keysBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+
+        root.addView(top)
+        root.addView(sugg)
+        root.addView(drawer)
         root.addView(keysBox)
 
         rootLayout = root
-        suggestionBar = suggBar
-        modeStatusLabel = status
+        topBar = top
+        suggestionBar = sugg
+        drawerContainer = drawer
         keysContainer = keysBox
+        modeStatusLabel = status
 
-        rebuildKeyRows()
+        rebuildAll()
         return root
     }
 
@@ -137,7 +173,7 @@ class GaussInputMethodService : InputMethodService() {
             else -> "text"
         }
         GaussNative.setCategory(engineHandle, category)
-        applyCurrentMode()
+        applyActiveLocaleAndLayout()
         updateSuggestions(emptyList(), "")
     }
 
@@ -146,6 +182,9 @@ class GaussInputMethodService : InputMethodService() {
             GaussNative.reset(engineHandle)
         }
         shiftActive = false
+        ctrlActive = false
+        altActive = false
+        drawerMode = DrawerMode.NONE
         super.onFinishInputView(finishingInput)
     }
 
@@ -169,137 +208,399 @@ class GaussInputMethodService : InputMethodService() {
         applyEvent(GaussNative.commit(engineHandle))
     }
 
-    private fun applyCurrentMode() {
+    private fun currentFormFactor(): FormFactor {
+        val widthDp = resources.configuration.screenWidthDp
+        return when {
+            widthDp >= 840 -> FormFactor.TABLET
+            widthDp >= 600 -> FormFactor.MEDIUM
+            else -> FormFactor.PHONE
+        }
+    }
+
+    private fun loadCatalogs() {
+        locales = parseLocales(GaussNative.listLocales())
+        layouts = parseLayouts(GaussNative.listLayouts())
+    }
+
+    private fun parseLocales(raw: String?): List<LocaleEntry> {
+        if (raw.isNullOrEmpty()) return emptyList()
+        val arr = JSONArray(raw)
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                add(
+                    LocaleEntry(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        rtl = o.optBoolean("rtl", false),
+                        mode = o.optString("mode", "direct"),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun parseLayouts(raw: String?): List<LayoutEntry> {
+        if (raw.isNullOrEmpty()) return emptyList()
+        val arr = JSONArray(raw)
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                add(
+                    LayoutEntry(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        category = o.optString("category", "korean"),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun fetchKeyRows(): List<List<KeyCap>> {
+        if (engineHandle == 0L) return emptyList()
+        val raw = GaussNative.keyRows(engineHandle, shiftActive) ?: return emptyList()
+        val rows = JSONArray(raw)
+        return buildList(rows.length()) {
+            for (r in 0 until rows.length()) {
+                val rowArr = rows.getJSONArray(r)
+                add(
+                    buildList(rowArr.length()) {
+                        for (c in 0 until rowArr.length()) {
+                            val obj = rowArr.getJSONObject(c)
+                            add(KeyCap(obj.optString("token"), obj.optString("label")))
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun applyActiveLocaleAndLayout() {
         if (engineHandle == 0L) return
-        val spec = modes[modeIndex]
-        GaussNative.setLocale(engineHandle, spec.locale)
-        GaussNative.setLayout(engineHandle, spec.layout)
-        modeStatusLabel?.text = if (isSensitiveField) "${spec.label} · Private" else spec.label
+        GaussNative.setLocale(engineHandle, currentLocale)
+        GaussNative.setLayout(engineHandle, currentLayout)
+        refreshStatusText("")
+    }
+
+    private fun switchLocale(newLocale: String) {
+        if (newLocale == currentLocale) return
+        onCommit()
+        previousLocale = currentLocale
+        currentLocale = newLocale
+        shiftActive = false
+        drawerMode = DrawerMode.NONE
+        applyActiveLocaleAndLayout()
+        rebuildAll()
+    }
+
+    private fun switchLayout(newLayout: String) {
+        onCommit()
+        currentLayout = newLayout
+        shiftActive = false
+        drawerMode = DrawerMode.NONE
+        applyActiveLocaleAndLayout()
+        rebuildAll()
+    }
+
+    private fun toggleLastTwoLocales() {
+        val target = if (previousLocale != currentLocale) previousLocale else if (currentLocale == "ko") "en" else "ko"
+        switchLocale(target)
+    }
+
+    private fun cyclePosture() {
+        val ff = currentFormFactor()
+        posture = when (ff) {
+            FormFactor.TABLET -> when (posture) {
+                LayoutPosture.DOCKED -> LayoutPosture.SPLIT
+                LayoutPosture.SPLIT -> LayoutPosture.ONE_HAND_LEFT
+                LayoutPosture.ONE_HAND_LEFT -> LayoutPosture.ONE_HAND_RIGHT
+                LayoutPosture.ONE_HAND_RIGHT -> LayoutPosture.DOCKED
+            }
+            else -> when (posture) {
+                LayoutPosture.DOCKED -> LayoutPosture.ONE_HAND_LEFT
+                LayoutPosture.ONE_HAND_LEFT -> LayoutPosture.ONE_HAND_RIGHT
+                else -> LayoutPosture.DOCKED
+            }
+        }
+        rebuildAll()
+    }
+
+    private fun postureLabel(): String = when (posture) {
+        LayoutPosture.DOCKED -> "전체"
+        LayoutPosture.SPLIT -> "분할"
+        LayoutPosture.ONE_HAND_LEFT -> "왼손"
+        LayoutPosture.ONE_HAND_RIGHT -> "오른손"
+    }
+
+    private fun rebuildAll() {
+        rebuildTopBar()
+        rebuildDrawer()
+        rebuildKeyRows()
+        refreshStatusText("")
+    }
+
+    private fun rebuildTopBar() {
+        val bar = topBar ?: return
+        bar.removeAllViews()
+
+        val locName = locales.firstOrNull { it.id == currentLocale }?.name ?: currentLocale
+        val layName = layouts.firstOrNull { it.id == currentLayout }?.name ?: currentLayout
+
+        val langBtn = makeKeyButton(
+            "언어 (${locales.size}): $locName",
+            bg = if (drawerMode == DrawerMode.LOCALES) "#2D5BFF" else "#262A33",
+            textSp = 12f,
+        ) {
+            drawerMode = if (drawerMode == DrawerMode.LOCALES) DrawerMode.NONE else DrawerMode.LOCALES
+            rebuildAll()
+        }
+        val layoutBtn = makeKeyButton(
+            "자판 (${layouts.size}): $layName",
+            bg = if (drawerMode == DrawerMode.LAYOUTS) "#2D5BFF" else "#262A33",
+            textSp = 12f,
+        ) {
+            drawerMode = if (drawerMode == DrawerMode.LAYOUTS) DrawerMode.NONE else DrawerMode.LAYOUTS
+            rebuildAll()
+        }
+        val postureBtn = makeKeyButton(
+            postureLabel(),
+            bg = if (posture != LayoutPosture.DOCKED) "#27344D" else "#262A33",
+            textSp = 12f,
+        ) {
+            cyclePosture()
+        }
+
+        bar.addView(langBtn, weightedParams(1.5f, dp(34)))
+        bar.addView(layoutBtn, weightedParams(1.5f, dp(34)))
+        bar.addView(postureBtn, weightedParams(0.7f, dp(34)))
+    }
+
+    private fun rebuildDrawer() {
+        val drawer = drawerContainer ?: return
+        drawer.removeAllViews()
+        if (drawerMode == DrawerMode.NONE) {
+            drawer.visibility = View.GONE
+            return
+        }
+        drawer.visibility = View.VISIBLE
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(170),
+            )
+        }
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val cols = when (currentFormFactor()) {
+            FormFactor.TABLET -> 4
+            FormFactor.MEDIUM -> 3
+            FormFactor.PHONE -> 2
+        }
+
+        when (drawerMode) {
+            DrawerMode.LOCALES -> {
+                locales.chunked(cols).forEach { chunk ->
+                    val row = newRow()
+                    for (loc in chunk) {
+                        val active = loc.id == currentLocale
+                        val rtlTag = if (loc.rtl) " · RTL" else ""
+                        row.addView(
+                            makeKeyButton(
+                                "${loc.name} (${loc.id})$rtlTag",
+                                bg = if (active) "#2D5BFF" else "#252A34",
+                                textSp = 12f,
+                            ) { switchLocale(loc.id) },
+                            weightedParams(1f, dp(38)),
+                        )
+                    }
+                    grid.addView(row)
+                }
+            }
+            DrawerMode.LAYOUTS -> {
+                layouts.chunked(cols).forEach { chunk ->
+                    val row = newRow()
+                    for (lay in chunk) {
+                        val active = lay.id == currentLayout
+                        row.addView(
+                            makeKeyButton(
+                                lay.name,
+                                bg = if (active) "#2D5BFF" else "#252A34",
+                                textSp = 12f,
+                            ) { switchLayout(lay.id) },
+                            weightedParams(1f, dp(38)),
+                        )
+                    }
+                    grid.addView(row)
+                }
+            }
+            DrawerMode.NONE -> Unit
+        }
+        scroll.addView(grid)
+        drawer.addView(scroll)
     }
 
     private fun rebuildKeyRows() {
         val container = keysContainer ?: return
         container.removeAllViews()
-        val spec = modes[modeIndex]
+        if (drawerMode != DrawerMode.NONE) return
 
-        if (spec.layout == "cheonjiin") {
-            val rows = listOf(
-                listOf("1" to "ㅣ", "2" to "ㆍ", "3" to "ㅡ"),
-                listOf("4" to "ㄱㅋ", "5" to "ㄴㄹ", "6" to "ㄷㅌ"),
-                listOf("7" to "ㅂㅍ", "8" to "ㅅㅎ", "9" to "ㅈㅊ"),
-            )
-            for (row in rows) {
-                val line = newRow()
-                for ((token, label) in row) {
-                    line.addView(
-                        makeKeyButton(label) { onKey(token) },
-                        weightedParams(1f, dp(48)),
-                    )
-                }
-                container.addView(line)
-            }
-            val bottom = newRow()
-            bottom.addView(makeKeyButton("⌫", bg = "#343946") { onBackspace() }, weightedParams(1f, dp(48)))
-            bottom.addView(makeKeyButton("ㅇㅁ") { onKey("0") }, weightedParams(1f, dp(48)))
-            bottom.addView(makeKeyButton("Space", bg = "#2B303B") { onKey(" ") }, weightedParams(1.2f, dp(48)))
-            bottom.addView(makeKeyButton("↵", bg = "#2D5BFF") { sendEnter() }, weightedParams(1f, dp(48)))
-            container.addView(bottom)
-            return
+        val ff = currentFormFactor()
+        val keyHeight = when (ff) {
+            FormFactor.TABLET -> dp(48)
+            FormFactor.MEDIUM -> dp(44)
+            FormFactor.PHONE -> dp(46)
+        }
+        val isSplit = ff == FormFactor.TABLET && posture == LayoutPosture.SPLIT
+
+        // Apply one-hand side margin when in ONE_HAND_LEFT / ONE_HAND_RIGHT
+        val widthPx = resources.displayMetrics.widthPixels
+        val oneHandPad = (widthPx * 0.22f).toInt()
+        when (posture) {
+            LayoutPosture.ONE_HAND_LEFT -> container.setPadding(0, 0, oneHandPad, 0)
+            LayoutPosture.ONE_HAND_RIGHT -> container.setPadding(oneHandPad, 0, 0, 0)
+            else -> container.setPadding(0, 0, 0, 0)
         }
 
-        if (spec.layout == "openmoa") {
-            val moaRow = newRow()
-            val dirs = listOf(
-                ">" to "ㅏ >",
-                "<" to "ㅓ <",
-                "^" to "ㅗ ^",
-                "_" to "ㅜ _",
-                "3" to "ㅡ 3",
-                "1" to "ㅣ 1",
+        // Tablet / Waydroid (>= 840dp): top coding function-key row
+        if (ff == FormFactor.TABLET) {
+            val fnRow = newRow()
+            val fnKeys = listOf(
+                "Esc" to { sendMetaKey(KeyEvent.KEYCODE_ESCAPE) },
+                "Tab" to { sendMetaKey(KeyEvent.KEYCODE_TAB) },
+                "Ctrl" to {
+                    ctrlActive = !ctrlActive
+                    rebuildKeyRows()
+                },
+                "Alt" to {
+                    altActive = !altActive
+                    rebuildKeyRows()
+                },
+                "←" to { sendMetaKey(KeyEvent.KEYCODE_DPAD_LEFT) },
+                "↓" to { sendMetaKey(KeyEvent.KEYCODE_DPAD_DOWN) },
+                "↑" to { sendMetaKey(KeyEvent.KEYCODE_DPAD_UP) },
+                "→" to { sendMetaKey(KeyEvent.KEYCODE_DPAD_RIGHT) },
             )
-            for ((tok, lbl) in dirs) {
-                moaRow.addView(
-                    makeKeyButton(lbl, bg = "#27344D", textSp = 13f) { onKey(tok) },
-                    weightedParams(1f, dp(40)),
+            fnKeys.forEachIndexed { idx, (label, action) ->
+                if (isSplit && idx == 4) {
+                    fnRow.addView(View(this), weightedParams(1.2f, dp(36)))
+                }
+                val bg = when {
+                    label == "Ctrl" && ctrlActive -> "#2D5BFF"
+                    label == "Alt" && altActive -> "#2D5BFF"
+                    else -> "#232832"
+                }
+                fnRow.addView(
+                    makeKeyButton(label, bg = bg, textSp = 12f) { action() },
+                    weightedParams(1f, dp(36)),
                 )
             }
-            container.addView(moaRow)
+            container.addView(fnRow)
         }
 
-        val qwertyRows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-        val koLabels = mapOf(
-            'q' to "ㅂ", 'w' to "ㅈ", 'e' to "ㄷ", 'r' to "ㄱ", 't' to "ㅅ",
-            'y' to "ㅛ", 'u' to "ㅕ", 'i' to "ㅑ", 'o' to "ㅐ", 'p' to "ㅔ",
-            'a' to "ㅁ", 's' to "ㄴ", 'd' to "ㅇ", 'f' to "ㄹ", 'g' to "ㅎ",
-            'h' to "ㅗ", 'j' to "ㅓ", 'k' to "ㅏ", 'l' to "ㅣ",
-            'z' to "ㅋ", 'x' to "ㅌ", 'c' to "ㅊ", 'v' to "ㅍ", 'b' to "ㅠ",
-            'n' to "ㅜ", 'm' to "ㅡ",
-        )
-        val koShiftLabels = mapOf(
-            'q' to "ㅃ", 'w' to "ㅉ", 'e' to "ㄸ", 'r' to "ㄲ", 't' to "ㅆ",
-            'o' to "ㅒ", 'p' to "ㅖ",
-        )
+        // Medium / Tablet (>= 600dp): dedicated number row
+        if (ff != FormFactor.PHONE) {
+            val numRow = newRow()
+            "1234567890".forEachIndexed { idx, d ->
+                if (isSplit && idx == 5) {
+                    numRow.addView(View(this), weightedParams(1.2f, dp(38)))
+                }
+                val s = d.toString()
+                numRow.addView(
+                    makeKeyButton(s, bg = "#252932", textSp = 13f) { onKey(s) },
+                    weightedParams(1f, dp(38)),
+                )
+            }
+            container.addView(numRow)
+        }
 
-        qwertyRows.forEachIndexed { rowIdx, rowChars ->
+        val rows = fetchKeyRows()
+        val isCompactKeypad = rows.isNotEmpty() && rows.all { it.size <= 4 }
+
+        rows.forEachIndexed { rowIdx, caps ->
             val line = newRow()
-            if (rowIdx == 2) {
+            val isLastAlphaRow = !isCompactKeypad && rowIdx == rows.lastIndex
+            if (isLastAlphaRow) {
                 val shiftBg = if (shiftActive) "#2D5BFF" else "#343946"
                 line.addView(
                     makeKeyButton("⇧", bg = shiftBg) {
                         shiftActive = !shiftActive
                         rebuildKeyRows()
                     },
-                    weightedParams(1.4f, dp(46)),
+                    weightedParams(1.3f, keyHeight),
                 )
             }
-            for (ch in rowChars) {
-                val display = when {
-                    spec.locale == "ko" && shiftActive -> koShiftLabels[ch] ?: koLabels[ch] ?: ch.uppercase()
-                    spec.locale == "ko" -> koLabels[ch] ?: ch.toString()
-                    shiftActive -> ch.uppercase()
-                    else -> ch.toString()
+            val splitMid = (caps.size + 1) / 2
+            caps.forEachIndexed { idx, cap ->
+                if (isSplit && !isCompactKeypad && idx == splitMid) {
+                    line.addView(View(this), weightedParams(1.4f, keyHeight))
                 }
                 line.addView(
-                    makeKeyButton(display) {
-                        val send = if (shiftActive) ch.uppercase() else ch.toString()
-                        onKey(send)
+                    makeKeyButton(cap.label) {
+                        onKey(cap.token)
                         if (shiftActive) {
                             shiftActive = false
                             rebuildKeyRows()
                         }
                     },
-                    weightedParams(1f, dp(46)),
+                    weightedParams(1f, keyHeight),
                 )
             }
-            if (rowIdx == 2) {
+            if (isLastAlphaRow) {
                 line.addView(
                     makeKeyButton("⌫", bg = "#343946") { onBackspace() },
-                    weightedParams(1.4f, dp(46)),
+                    weightedParams(1.3f, keyHeight),
                 )
             }
             container.addView(line)
         }
 
         val bottom = newRow()
-        bottom.addView(
-            makeKeyButton("🌐", bg = "#343946") {
-                onCommit()
-                modeIndex = (modeIndex + 1) % modes.size
-                shiftActive = false
-                applyCurrentMode()
-                rebuildKeyRows()
-            },
-            weightedParams(1.2f, dp(46)),
-        )
-        bottom.addView(
-            makeKeyButton("Space", bg = "#2B303B") { onKey(" ") },
-            weightedParams(4.0f, dp(46)),
-        )
+        val globeBtn = makeKeyButton("🌐", bg = "#343946") {
+            toggleLastTwoLocales()
+        }.apply {
+            setOnLongClickListener {
+                drawerMode = DrawerMode.LOCALES
+                rebuildAll()
+                true
+            }
+        }
+        bottom.addView(globeBtn, weightedParams(1.2f, keyHeight))
+        if (isCompactKeypad) {
+            bottom.addView(
+                makeKeyButton("⌫", bg = "#343946") { onBackspace() },
+                weightedParams(1.2f, keyHeight),
+            )
+        }
+        if (isSplit) {
+            bottom.addView(makeKeyButton("Space", bg = "#2B303B") { onKey(" ") }, weightedParams(2.2f, keyHeight))
+            bottom.addView(View(this), weightedParams(1.2f, keyHeight))
+            bottom.addView(makeKeyButton("Space", bg = "#2B303B") { onKey(" ") }, weightedParams(2.2f, keyHeight))
+        } else {
+            bottom.addView(makeKeyButton("Space", bg = "#2B303B") { onKey(" ") }, weightedParams(4.0f, keyHeight))
+        }
         bottom.addView(
             makeKeyButton("↵", bg = "#2D5BFF") { sendEnter() },
-            weightedParams(1.4f, dp(46)),
+            weightedParams(1.4f, keyHeight),
         )
         container.addView(bottom)
+    }
+
+    private fun sendMetaKey(keyCode: Int) {
+        onCommit()
+        val ic = currentInputConnection ?: return
+        var meta = 0
+        if (ctrlActive) meta = meta or KeyEvent.META_CTRL_ON
+        if (altActive) meta = meta or KeyEvent.META_ALT_ON
+        ic.sendKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+        ic.sendKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_UP, keyCode, 0, meta))
+        if (ctrlActive || altActive) {
+            ctrlActive = false
+            altActive = false
+            rebuildKeyRows()
+        }
     }
 
     private fun sendEnter() {
@@ -340,17 +641,23 @@ class GaussInputMethodService : InputMethodService() {
         updateSuggestions(suggestions, preedit)
     }
 
+    private fun refreshStatusText(preedit: String) {
+        val locName = locales.firstOrNull { it.id == currentLocale }?.name ?: currentLocale
+        val layName = layouts.firstOrNull { it.id == currentLayout }?.name ?: currentLayout
+        val base = if (currentLocale == "ko") "$locName · $layName" else locName
+        modeStatusLabel?.text = when {
+            isSensitiveField -> "$base · Private"
+            preedit.isNotEmpty() -> "$base · $preedit"
+            else -> base
+        }
+    }
+
     private fun updateSuggestions(suggestions: List<String>, preedit: String) {
         val bar = suggestionBar ?: return
         bar.removeAllViews()
         if (suggestions.isEmpty()) {
             val status = modeStatusLabel ?: TextView(this)
-            val spec = modes[modeIndex]
-            status.text = when {
-                isSensitiveField -> "${spec.label} · Private"
-                preedit.isNotEmpty() -> "${spec.label} · $preedit"
-                else -> spec.label
-            }
+            refreshStatusText(preedit)
             bar.addView(status)
             return
         }
@@ -420,4 +727,7 @@ object GaussNative {
     external fun backspace(handle: Long): String?
     external fun commit(handle: Long): String?
     external fun reset(handle: Long)
+    external fun listLocales(): String?
+    external fun listLayouts(): String?
+    external fun keyRows(handle: Long, shifted: Boolean): String?
 }

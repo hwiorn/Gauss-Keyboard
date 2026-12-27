@@ -265,3 +265,87 @@ fn android_jni_bridge_exports_and_modified_utf8_work_end_to_end() {
         jni::Java_com_gausskeyboard_GaussNative_destroy(env_ptr, ptr::null_mut(), handle);
     }
 }
+
+#[test]
+fn korean_and_all_locales_work_without_home_or_xdg_data_home() {
+    let prev_home = std::env::var_os("HOME");
+    let prev_xdg = std::env::var_os("XDG_DATA_HOME");
+    std::env::remove_var("HOME");
+    std::env::remove_var("XDG_DATA_HOME");
+
+    unsafe {
+        let eng = gauss_mobile_new();
+        assert!(!eng.is_null());
+
+        let ko = CString::new("ko").unwrap();
+        assert!(
+            gauss_mobile_set_locale(eng, ko.as_ptr()),
+            "Korean locale must succeed when HOME and XDG_DATA_HOME are unset"
+        );
+        let keys = CString::new("gksrmf").unwrap();
+        let ev = take_json(gauss_mobile_key(eng, keys.as_ptr()));
+        assert_eq!(ev["preedit"], "한글");
+
+        let committed = take_json(gauss_mobile_commit(eng));
+        assert_eq!(committed["commit"], "한글");
+
+        // Verify Arabic, Russian, and Japanese also load cleanly without HOME/XDG_DATA_HOME
+        for loc in ["ar", "ru", "ja", "en"] {
+            let c_loc = CString::new(loc).unwrap();
+            assert!(gauss_mobile_set_locale(eng, c_loc.as_ptr()), "locale {loc}");
+        }
+
+        gauss_mobile_free(eng);
+    }
+
+    if let Some(v) = prev_home {
+        std::env::set_var("HOME", v);
+    }
+    if let Some(v) = prev_xdg {
+        std::env::set_var("XDG_DATA_HOME", v);
+    }
+}
+
+#[test]
+fn list_locales_43_layouts_28_and_dynamic_key_rows_over_ffi() {
+    unsafe {
+        let locales = take_json(gauss_mobile_list_locales());
+        let loc_arr = locales.as_array().unwrap();
+        assert_eq!(loc_arr.len(), 43);
+        assert!(loc_arr.iter().any(|l| l["id"] == "ar" && l["rtl"] == true));
+        assert!(loc_arr
+            .iter()
+            .any(|l| l["id"] == "ko" && l["mode"] == "korean"));
+
+        let layouts = take_json(gauss_mobile_list_layouts());
+        let lay_arr = layouts.as_array().unwrap();
+        assert_eq!(lay_arr.len(), 28);
+        for item in lay_arr {
+            let id = item["id"].as_str().unwrap();
+            assert!(
+                gauss_keyboard::layouts::Layout::from_id(id).is_some(),
+                "unknown layout id {id}"
+            );
+        }
+
+        let eng = gauss_mobile_new();
+        for (loc, lay, expected_label) in [
+            ("ko", "dubeolsik", "ㅂ"),
+            ("ko", "cheonjiin", "ㅣ"),
+            ("ko", "openmoa", "ㅏ >"),
+            ("ar", "dubeolsik", "ض"),
+            ("ru", "dubeolsik", "й"),
+            ("ja", "dubeolsik", "q"),
+            ("en", "dubeolsik", "q"),
+        ] {
+            let c_loc = CString::new(loc).unwrap();
+            let c_lay = CString::new(lay).unwrap();
+            assert!(gauss_mobile_set_locale(eng, c_loc.as_ptr()));
+            assert!(gauss_mobile_set_layout(eng, c_lay.as_ptr()));
+            let rows = take_json(gauss_mobile_key_rows(eng, false));
+            let first_label = rows[0][0]["label"].as_str().unwrap();
+            assert_eq!(first_label, expected_label, "{loc}/{lay}");
+        }
+        gauss_mobile_free(eng);
+    }
+}
