@@ -1,5 +1,7 @@
 use super::{bad, known_locale, parse, Dictionary, Words, MAX};
-use rustix::fs::{self as sys, AtFlags, Mode, OFlags, RenameFlags};
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+use rustix::fs::RenameFlags;
+use rustix::fs::{self as sys, AtFlags, Mode, OFlags};
 use sha2::{Digest, Sha256};
 use std::{
     env,
@@ -222,6 +224,7 @@ impl Store {
         let result = (|| -> io::Result<()> {
             file.write_all(&bytes)?;
             file.sync_all()?;
+            #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
             sys::renameat_with(
                 &self.dir,
                 &tmp,
@@ -233,6 +236,11 @@ impl Store {
                     RenameFlags::empty()
                 },
             )?;
+            #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+            {
+                let _ = new;
+                sys::renameat(&self.dir, &tmp, &self.dir, format!("{id}.json"))?;
+            }
             Ok(())
         })();
         if let Err(e) = result {
